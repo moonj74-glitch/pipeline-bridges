@@ -16,6 +16,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import SIGNED_BY
 from .job import JobStore, merge_shotlist, read_shotlist, utc_now
 from .paths import approved_path, path_entry, sha256
 
@@ -42,6 +43,7 @@ class ToolOptions:
     preview: bool = False
     run: bool = False
     approve_spend: bool = False
+    approve_lipsync_test: bool = False
     spend_ceiling_usd: float | None = None
     only: list[int] | None = None
     reference: str | None = None
@@ -195,7 +197,7 @@ def _evidence(tool: str, cwd: Path) -> dict:
     if tool == "lyric-timer":
         evidence = _source_evidence(
             cwd, "lyric_timer/cli.py",
-            ["local_files_only=True", "if not a.run:", "def transcribe", "t.approved(a.output, exists=False)", "t.exclusive(output, to_lrc(pairs))"],
+            ["local_files_only=True", "if not a.run:", "def transcribe", "t.approved(a.output, exists=False)", "t.exclusive(output, lrc_text)"],
         )
         evidence["overwrite_behavior"] = "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED: new exclusive LRC output"
         evidence["overwrite_evidence"] = dict(evidence)
@@ -203,7 +205,7 @@ def _evidence(tool: str, cwd: Path) -> dict:
     if tool == "draft-stills":
         evidence = _source_evidence(
             cwd, "draft_stills/cli.py",
-            ['p.add_argument("--run"', "if not a.run:", "png, usage = call_image_api(prompt", "if dest.exists():", "manifest_path.write_text"],
+            ['p.add_argument("--run"', "if not a.run:", "png, usage = call_image_api(prompt, key, a.size, refs, a.model, a.quality)", "_exclusive_bytes(dest, png)", "manifest_path.write_text"],
             ["if not a.run:", "png, usage = call_image_api(prompt"],
         )
         evidence["preview_contract"] = "--run omitted; verified source returns before the image API call"
@@ -230,11 +232,21 @@ def _evidence(tool: str, cwd: Path) -> dict:
         evidence["overwrite_behavior"] = "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED: COPYFILE_EXCL publish"
         evidence["overwrite_evidence"] = dict(evidence)
         return evidence
-    evidence = _source_evidence(cwd, "lipsync/audio.py", ["def run_rhubarb", "def cut_segment", "def isolate_vocals"])
-    evidence["overwrite_behavior"] = "DO NOT KNOW until item 4(d) native queue/no-overwrite guard lands"
+    evidence = _source_evidence(
+        cwd, "lipsync/queue.py",
+        ["QUEUE_SCHEMA = \"aaa-lipsync-queue-v1\"", "def runtime_missing", "def run_queue", "def _reverify_entry", "open(result_manifest, \"x\""],
+    )
+    native_guards = _source_evidence(
+        cwd, "lipsync/audio.py",
+        ["def run_rhubarb", "def cut_segment", "def isolate_vocals", "_refuse_existing", "\"-n\""],
+    )
+    evidence["preview_contract"] = "--dry-run validates every hash/native shot and creates nothing; runtime prerequisites are reported separately"
+    evidence["overwrite_behavior"] = "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED: strict queue validation, per-entry reverify, exclusive result manifest, native FFmpeg -n guards"
     evidence["overwrite_evidence"] = {
-        "status": "DO NOT KNOW",
-        "note": "LSS v0.1 render.py currently uses ffmpeg -y; queue execution is not authorized by this adapter yet",
+        "status": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED",
+        "queue": dict(evidence),
+        "native_audio_guards": native_guards,
+        "note": "Real render and live symlink/junction behavior remain DO NOT KNOW; source evidence is not runtime proof",
     }
     return evidence
 
@@ -354,13 +366,21 @@ def build_command(tool: str, job: dict, options: ToolOptions, *, for_run: bool) 
             argv.append("--dry-run")
         return Command(tool, record_name, argv, cwd, False, 0.0, "Source-verified local FFmpeg/exclusive publish; runtime not retested; API estimate $0", evidence)
 
-    argv = [python, "-m", "lipsync.queue", _output_path(job, "lipsync_queue", execution=for_run or options.preview, must_exist=True)]
+    if options.isolate or options.hd:
+        raise ValueError("Queue entries have fixed native shot settings; --isolate/--1080 overrides are not accepted")
+    execution = for_run or options.preview
+    root = Path(_output_path(job, "lipsync_dir", execution=execution, must_exist=True, folder=True))
+    queue = Path(_output_path(job, "lipsync_queue", execution=execution, must_exist=True))
+    result = Path(_output_path(job, "lipsync_result", execution=execution, new=True))
+    if queue.parent != root or result.parent != root or queue.name != "queue.json" or result.name != "result-manifest.json":
+        raise ValueError("Lip Sync outputs must be lipsync_dir/queue.json and lipsync_dir/result-manifest.json")
+    argv = [python, "-m", "lipsync.queue", str(queue)]
     if for_run:
-        raise ValueError("Lip Sync run execution is not authorized until the item 4(d) queue consumer and no-overwrite guard land")
-    if options.isolate:
-        argv += ["--isolate", options.isolate]
-    if options.hd:
-        argv.append("--1080")
+        if not options.approve_lipsync_test:
+            raise ValueError("LIP SYNC TEST STOP: actual local rendering needs Jason's separate explicit yes and --approve-lipsync-test")
+        argv.append("--approve-test")
+    else:
+        argv.append("--dry-run")
     return Command(
         tool, record_name, argv, cwd, False, 0.0,
         "Source-verified local Rhubarb/FFmpeg; runtime not retested; separate test only, Jason review required",
@@ -421,8 +441,19 @@ def _validate_payload(command: Command, payload: dict, for_run: bool) -> None:
             raise ValueError("Lyric-timer preview did not prove zero API calls")
         if tool == "animator" and payload.get("mode") != "dry-run":
             raise ValueError("Animator preview did not report dry-run mode")
-        if tool == "lipsync" and payload.get("mode") not in ("plan", "dry-run", "preview"):
-            raise ValueError("Lip Sync preview did not report a no-render mode")
+        if tool == "lipsync":
+            if (
+                payload.get("mode") != "dry-run" or payload.get("renders") != 0
+                or payload.get("local_only") is not True or payload.get("api_calls") != 0
+            ):
+                raise ValueError("Lip Sync preview did not prove dry-run/zero-render/local-only/zero-API execution")
+            entries = payload.get("entries")
+            if payload.get("ok") is not True or payload.get("valid") is not True:
+                raise ValueError("Lip Sync preview did not report a valid queue")
+            if not isinstance(entries, list) or not entries or any(not isinstance(row, dict) or row.get("valid") is not True for row in entries):
+                raise ValueError("Lip Sync preview did not validate every queue entry")
+            if not isinstance(payload.get("runtime_ready"), bool) or not isinstance(payload.get("missing_prerequisites"), list):
+                raise ValueError("Lip Sync preview omitted honest runtime prerequisite reporting")
         return
     if tool == "lyric-timer" and (
         payload.get("mode") != "run" or payload.get("api_calls") != 0 or payload.get("local_only") is not True
@@ -430,6 +461,22 @@ def _validate_payload(command: Command, payload: dict, for_run: bool) -> None:
         raise ValueError("Lyric-timer run did not prove local-only/zero-API execution")
     if tool == "draft-stills" and payload.get("mode") != "run":
         raise ValueError("Draft-stills run did not report mode=run")
+    if tool == "lipsync" and (
+        payload.get("schema") != "aaa-lipsync-result-v1"
+        or payload.get("signed_by") != SIGNED_BY
+        or payload.get("mode") != "run"
+        or payload.get("local_only") is not True
+        or payload.get("api_calls") != 0
+        or not payload.get("result_manifest")
+        or not payload.get("queue_path")
+        or not payload.get("queue_sha256")
+        or payload.get("result_manifest_created") is not True
+        or not isinstance(payload.get("completed"), list)
+        or not isinstance(payload.get("failed"), list)
+        or not isinstance(payload.get("not_run"), list)
+        or not isinstance(payload.get("renders"), int)
+    ):
+        raise ValueError("Lip Sync run returned an invalid local result contract")
     if tool == "shotlist" and payload.get("dry_run") is True:
         raise ValueError("Shotlist paid run unexpectedly returned a dry-run report")
 
@@ -439,6 +486,16 @@ def _payload_status(command: Command, payload: dict, for_run: bool) -> str:
         failed = payload.get("failed", [])
         if failed:
             return "partial" if payload.get("saved") or payload.get("skipped_existing") else "failed"
+    if command.tool == "lipsync" and for_run:
+        failed = payload.get("failed")
+        completed = payload.get("completed")
+        not_run = payload.get("not_run")
+        if not isinstance(completed, list) or not isinstance(not_run, list):
+            raise ValueError("Lip Sync result omitted completed/not_run arrays")
+        if failed:
+            return "partial" if completed else "failed"
+        if not completed and not_run:
+            return "failed"
     if command.tool == "shotlist" and for_run:
         songs = payload.get("songs", [])
         statuses = [song.get("status") for song in songs if isinstance(song, dict)]
@@ -578,11 +635,106 @@ def _apply_success(
         data["tools"][command.record_name]["render_sha256"] = entry["sha256"]
     elif tool == "lipsync" and for_run:
         result_path = payload.get("result_manifest") or data.get("outputs", {}).get("lipsync_result")
-        if result_path:
-            planned = "lipsync_result" if data.get("outputs", {}).get("lipsync_result") else None
-            entry = _result_entry(data, result_path, planned_key=planned)
-            data["outputs"]["lipsync_result"] = entry["path"]
-            data["inputs"]["lipsync_result"] = {**entry, "data": payload}
+        if not result_path:
+            raise ValueError("Lip Sync result manifest path is required")
+        entry = _result_entry(data, result_path, planned_key="lipsync_result")
+        try:
+            on_disk = json.loads(Path(entry["path"]).read_text(encoding="utf-8-sig"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Lip Sync result manifest could not be read back: {exc}") from exc
+        if on_disk != payload:
+            raise ValueError("Lip Sync stdout result does not exactly match result-manifest.json")
+        queue_path = approved_path(_path(data, "outputs", "lipsync_queue"), exists=True)
+        if payload.get("queue_sha256") != sha256(queue_path):
+            raise ValueError("Lip Sync result queue hash does not match the current queue")
+        if Path(str(payload.get("queue_path", ""))).resolve() != queue_path.resolve():
+            raise ValueError("Lip Sync result queue path does not match the planned queue")
+        data["outputs"]["lipsync_result"] = entry["path"]
+        data["inputs"]["lipsync_result"] = {**entry, "data": payload}
+
+        def row_ids(rows: list, label: str) -> list[str]:
+            ids = []
+            for row in rows:
+                if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
+                    raise ValueError(f"Lip Sync {label} row has no valid id")
+                ids.append(row["id"])
+            return ids
+
+        completed_rows = payload.get("completed", [])
+        failed_rows = payload.get("failed", [])
+        not_run_rows = payload.get("not_run", [])
+        if len(failed_rows) > 1:
+            raise ValueError("Lip Sync result reports more than one failure despite stop-on-first-failure")
+        completed_ids = row_ids(completed_rows, "completed")
+        failed_ids = row_ids(failed_rows, "failed")
+        not_run_ids = row_ids(not_run_rows, "not_run")
+        completed = set(completed_ids)
+        failed_id = failed_ids[0] if failed_ids else None
+        not_run = set(not_run_ids)
+        reported = completed | not_run | ({failed_id} if failed_id else set())
+        if (
+            len(completed) != len(completed_ids) or len(not_run) != len(not_run_ids)
+            or completed & not_run or (failed_id and failed_id in completed | not_run)
+        ):
+            raise ValueError("Lip Sync result entry states are duplicated or overlapping")
+        clips = [clip for shot in data.get("shots", []) for clip in shot.get("clips", []) if isinstance(clip, dict)]
+        known = {clip.get("queue_id"): clip for clip in clips}
+        if len(known) != len(clips) or reported != set(known):
+            raise ValueError("Lip Sync result does not account for every queued clip exactly once")
+
+        root = approved_path(_path(data, "outputs", "lipsync_dir"), exists=True, folder=True)
+        for row in completed_rows:
+            clip = known[row["id"]]
+            if row.get("folder") != clip.get("folder"):
+                raise ValueError(f"Lip Sync completed row folder mismatch for {row['id']}")
+            relative = Path(str(row.get("output", "")))
+            if relative.is_absolute() or ".." in relative.parts:
+                raise ValueError(f"Lip Sync completed row has an unsafe output path for {row['id']}")
+            output = approved_path(root / relative, exists=True)
+            entry_folder = approved_path(root / str(clip["folder"]), exists=True, folder=True)
+            if not output.is_relative_to(entry_folder):
+                raise ValueError(f"Lip Sync output escaped its entry folder for {row['id']}")
+            if row.get("output_sha256") != sha256(output):
+                raise ValueError(f"Lip Sync output hash mismatch for {row['id']}")
+            frames = row.get("expected_frames")
+            seconds = row.get("expected_seconds")
+            if isinstance(frames, bool) or not isinstance(frames, int) or frames <= 0:
+                raise ValueError(f"Lip Sync completed row has invalid expected_frames for {row['id']}")
+            if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0:
+                raise ValueError(f"Lip Sync completed row has invalid expected_seconds for {row['id']}")
+            song_start = clip.get("song_start")
+            song_end = clip.get("song_end")
+            if (
+                isinstance(song_start, bool) or not isinstance(song_start, (int, float)) or not math.isfinite(song_start)
+                or isinstance(song_end, bool) or not isinstance(song_end, (int, float)) or not math.isfinite(song_end)
+                or song_end <= song_start
+            ):
+                raise ValueError(f"Stored clip times are missing or invalid for {row['id']}")
+            recomputed_frames = round((song_end - song_start) * 24)
+            if frames != recomputed_frames or abs(seconds - recomputed_frames / 24) > 1e-6:
+                raise ValueError(f"Lip Sync frame expectation does not match stored clip times for {row['id']}")
+            clip.update({
+                "status": "RENDERED__TEST_ONLY__NOT_APPROVED", "output": str(output),
+                "output_sha256": row["output_sha256"], "expected_frames": frames,
+                "expected_seconds": seconds,
+                "duration_verification": "EXPECTED_WHOLE_FRAME_QUANTIZATION__NOT_MEASURED",
+            })
+        for shot in data.get("shots", []):
+            matching = [clip for clip in shot.get("clips", []) if isinstance(clip, dict)]
+            if not matching:
+                continue
+            for clip in matching:
+                queue_id = clip.get("queue_id")
+                if queue_id == failed_id:
+                    clip["status"] = "RENDER_FAILED__PARTIAL_OUTPUT_PRESERVED"
+                elif queue_id in not_run:
+                    clip["status"] = "NOT_RUN__STOPPED_AFTER_FAILURE"
+            states = {clip["status"] for clip in matching}
+            shot["status"] = (
+                "lipsync_rendered_test_only_not_approved" if states == {"RENDERED__TEST_ONLY__NOT_APPROVED"}
+                else "lipsync_failed" if "RENDER_FAILED__PARTIAL_OUTPUT_PRESERVED" in states
+                else "lipsync_partial_or_not_run"
+            )
 
 
 def _record_failure(
@@ -629,11 +781,6 @@ def _execute_locked(
 ) -> dict:
     job = store.load()
     for_run = options.run
-    if tool == "lipsync" and (for_run or options.preview):
-        raise ValueError(
-            "Lip Sync preview/run execution is not authorized until item 4(d) supplies the native queue, "
-            "source-verified no-render preview, lipsync-run preflight wiring, and no-overwrite guard"
-        )
     command = build_command(tool, job, options, for_run=for_run)
     running = [name for name, state in job.get("tools", {}).items() if isinstance(state, dict) and state.get("status") == "running"]
     if running:
@@ -676,6 +823,26 @@ def _execute_locked(
             raise ValueError("Preflight failed; stop recorded and nothing ran: " + "; ".join(report.get("errors", [])))
         preflight_report = report
 
+    if tool == "lipsync" and (for_run or options.preview):
+        from .preflight import preflight_job
+        report = preflight_job(job, stage="lipsync-run")
+        if not report.get("ok"):
+            def mark_lipsync_stop(data: dict) -> None:
+                data.setdefault("tools", {})[command.record_name] = {
+                    "status": "preflight-stop", "action": "preflight-stop",
+                    "updated_at": utc_now(), "details": {"preflight": report},
+                }
+
+            try:
+                store.update(
+                    command.record_name, "preflight-stop", mark_lipsync_stop,
+                    details={"preflight": report}, expected_revision=job["revision"],
+                )
+            except (ValueError, OSError) as exc:
+                raise ValueError(f"Lip Sync preflight failed and its stop audit could not be recorded; nothing ran: {exc}") from exc
+            raise ValueError("Lip Sync preflight failed; stop recorded and nothing ran: " + "; ".join(report.get("errors", [])))
+        preflight_report = report
+
     action = "run" if for_run else "preview"
     started_details = {
         "command": command.argv,
@@ -683,6 +850,7 @@ def _execute_locked(
         "estimate_basis": command.estimate_basis,
         "advisory_ceiling_usd": options.spend_ceiling_usd,
         "approval_record": "Self-attested CLI flag only; Jason's direct yes must be verified outside this file" if command.paid else "Not a paid run",
+        "lipsync_test_approval": "Self-attested --approve-lipsync-test; Jason's separate direct yes must be verified outside this file" if tool == "lipsync" and for_run else "Not requested",
         "no_spend_evidence": command.no_spend_evidence,
         "preflight": preflight_report,
     }

@@ -52,4 +52,16 @@ def test_exclusive_mkdir_never_reuses_an_existing_folder(tmp_path: Path):
     assert marker.read_text(encoding="utf-8") == "preserve"
 
 
+def test_new_nested_output_resolves_without_creating_missing_ancestors(tmp_path: Path):
+    nested = tmp_path / "missing-parent" / "missing-child" / "queue.json"
+    resolved = approved_path(nested, exists=False)
+    assert resolved == nested.resolve()
+    assert not (tmp_path / "missing-parent").exists()
+
+
+def test_new_nested_output_still_refuses_outside_root():
+    with pytest.raises(ValueError, match="outside"):
+        approved_path(r"C:\Users\Public\missing-parent\queue.json", exists=False)
+
+
 # Signed: Vibe Computer Code.

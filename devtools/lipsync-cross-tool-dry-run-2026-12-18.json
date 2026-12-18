@@ -1,0 +1,33 @@
+{
+  "signed_by": "Vibe Computer Code",
+  "date": "2026-12-18",
+  "scope": "SYNTHETIC ONLY; cutter output consumed by native LSS dry-run; no real song/render/API/spend",
+  "queue": "C:\\Users\\jason\\.vibe\\scratch\\5af1f46e-4ca5-46ea-bee8-a9aebd026693\\pytest-4d-parent-final\\test_execute_cut_writes_exact_0\\Synthetic Cut Song\\lipsync\\queue.json",
+  "queue_sha256": "336552ca2f96e2be71e69628ce36d7564be2bebbb03248ecc73f7111dc77e62f",
+  "command": [
+    "C:\\Users\\jason\\AppData\\Local\\Python\\pythoncore-3.15-64\\python.exe",
+    "-m",
+    "lipsync.queue",
+    "C:\\Users\\jason\\.vibe\\scratch\\5af1f46e-4ca5-46ea-bee8-a9aebd026693\\pytest-4d-parent-final\\test_execute_cut_writes_exact_0\\Synthetic Cut Song\\lipsync\\queue.json",
+    "--dry-run"
+  ],
+  "python": "3.15.2 (tags/v3.15.2:5e58eaa, Oct 25 2026, 17:27:03) [MSC v.1951 64 bit (AMD64)]",
+  "returncode": 0,
+  "mode": "dry-run",
+  "valid": true,
+  "entries_valid": 3,
+  "files_verified_per_entry": [
+    14,
+    14,
+    14
+  ],
+  "runtime_ready": false,
+  "missing_prerequisites": [
+    "Pillow (PIL) is not importable — run install.bat to build the venv",
+    "Rhubarb not found — Can't find rhubarb. Unzip Rhubarb Lip Sync into the tools folder (see README step 3)."
+  ],
+  "tree_byte_and_directory_snapshot_unchanged": true,
+  "result_manifest_created": false,
+  "real_render": "DO NOT KNOW / NOT RUN",
+  "frame_duration_note": "Rendered duration is quantized to whole frames by the native pipeline (round(local_end*fps)/fps); see per-entry frame_quantization_delta_seconds. Dry-run created nothing."
+}

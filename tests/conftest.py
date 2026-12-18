@@ -46,15 +46,14 @@ def transcribe(): pass
 if not a.run:
     return 0
 output = t.approved(a.output, exists=False)
-t.exclusive(output, to_lrc(pairs))
+t.exclusive(output, lrc_text)
 """,
         "draft-stills/draft_stills/cli.py": """# Signed: Vibe Computer Code
 p.add_argument(\"--run\", action=\"store_true\")
 if not a.run:
     return 0
-if dest.exists():
-    pass
-png, usage = call_image_api(prompt)
+png, usage = call_image_api(prompt, key, a.size, refs, a.model, a.quality)
+_exclusive_bytes(dest, png)
 manifest_path.write_text(\"{}\")
 """,
         "shotlist-maker/shotlist_maker/cli.py": """# Signed: Vibe Computer Code
@@ -73,9 +72,18 @@ COPYFILE_EXCL
 function publish() {}
 """,
         "lip-sync-studio/lipsync/audio.py": """# Signed: Vibe Computer Code
+def _refuse_existing(): pass
 def run_rhubarb(): pass
 def cut_segment(): pass
 def isolate_vocals(): pass
+ffmpeg = \"-n\"
+""",
+        "lip-sync-studio/lipsync/queue.py": """# Signed: Vibe Computer Code
+QUEUE_SCHEMA = \"aaa-lipsync-queue-v1\"
+def runtime_missing(): pass
+def run_queue(): pass
+def _reverify_entry(): pass
+manifest = open(result_manifest, \"x\")
 """,
     }
     for relative, content in files.items():

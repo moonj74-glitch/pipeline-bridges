@@ -19,6 +19,7 @@ from pipeline_bridges.adapters import (
 )
 from conftest import shotlist_payload
 from pipeline_bridges.job import JobStore
+from pipeline_bridges.paths import sha256
 
 
 class FakeRunner:
@@ -43,10 +44,11 @@ def configure(song):
     store.set_output("shotlist_dir", folder / "shotlists")
     store.set_output("animator_manifest", folder / "animator.json")
     store.set_output("render", folder / "render.mp4")
-    store.set_output("lipsync_queue", folder / "queue.json")
-    store.set_output("lipsync_result", folder / "queue-result.json")
+    lipsync_root = folder / "lipsync"
+    store.set_lipsync_dir(lipsync_root)
     (folder / "animator.json").write_text("{}", encoding="utf-8")
-    (folder / "queue.json").write_text("{}", encoding="utf-8")
+    lipsync_root.mkdir()
+    (lipsync_root / "queue.json").write_text("{}", encoding="utf-8")
     return store
 
 
@@ -311,19 +313,105 @@ def test_overwrite_evidence_is_explicit_for_every_tool(song):
         assert evidence.get("overwrite_behavior")
         assert evidence.get("overwrite_evidence")
     lipsync = build_command("lipsync", job, ToolOptions(), for_run=False).no_spend_evidence
-    assert lipsync["overwrite_behavior"].startswith("DO NOT KNOW")
+    assert lipsync["overwrite_behavior"].startswith("VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED")
+    assert "DO NOT KNOW" in lipsync["overwrite_evidence"]["note"]
 
 
-def test_lipsync_run_is_refused_until_native_guard_land(song):
+def test_lipsync_actual_render_requires_separate_test_approval(song):
     store = configure(song)
     before = store.load()["revision"]
     runner = FakeRunner({"mode": "run"})
-    with pytest.raises(ValueError, match="not authorized"):
+    with pytest.raises(ValueError, match="LIP SYNC TEST STOP"):
         execute_tool("lipsync", song["job"], ToolOptions(run=True), runner=runner)
-    with pytest.raises(ValueError, match="not authorized"):
+    assert runner.commands == []
+    assert store.load()["revision"] == before
+    plan = build_command("lipsync", store.load(), ToolOptions(), for_run=False)
+    assert "--dry-run" in plan.argv and "--approve-test" not in plan.argv
+
+
+def test_lipsync_inconsistent_output_triple_is_refused_before_process(song):
+    store = configure(song)
+    wrong = song["folder"] / "lipsync" / "wrong-name.json"
+    wrong.write_text("{}", encoding="utf-8")
+    store.set_output("lipsync_queue", wrong, exists=True)
+    before = store.load()["revision"]
+    runner = FakeRunner({"mode": "dry-run"})
+    with pytest.raises(ValueError, match="outputs must be"):
         execute_tool("lipsync", song["job"], ToolOptions(preview=True), runner=runner)
     assert runner.commands == []
     assert store.load()["revision"] == before
+
+
+def test_lipsync_dry_run_contract_accepts_honest_missing_runtime(song, monkeypatch):
+    store = configure(song)
+    monkeypatch.setattr(
+        "pipeline_bridges.preflight.preflight_job",
+        lambda job, stage: {"ok": True, "errors": [], "checks": {}},
+    )
+    queue = song["folder"] / "lipsync" / "queue.json"
+    payload = {
+        "schema": "aaa-lipsync-result-v1", "signed_by": "Vibe Computer Code", "mode": "dry-run",
+        "queue_path": str(queue.resolve()), "queue_sha256": sha256(queue),
+        "local_only": True, "api_calls": 0, "renders": 0, "ok": True, "valid": True,
+        "runtime_ready": False, "missing_prerequisites": ["Rhubarb"],
+        "entries": [{"id": "S2_L1", "valid": True}], "result_manifest_created": False,
+    }
+    runner = FakeRunner(payload)
+    result = execute_tool("lipsync", song["job"], ToolOptions(preview=True), runner=runner)
+    assert result["status"] == "ok"
+    assert result["result"]["runtime_ready"] is False
+    assert "--dry-run" in runner.commands[0].argv
+    assert store.load()["tools"]["lip-sync-studio"]["status"] == "ok"
+
+
+def test_lipsync_run_result_is_read_back_and_output_hash_verified(song, monkeypatch):
+    store = configure(song)
+    folder = song["folder"]
+    store.update("fixture", "queued-clip", lambda data: data["shots"][1].update({
+        "status": "lipsync_queued",
+        "clips": [{"queue_id": "S2_L1", "folder": "S2_L1", "status": "QUEUED__NOT_RENDERED",
+                   "song_start": 0.0, "song_end": 5.0}],
+    }))
+    monkeypatch.setattr(
+        "pipeline_bridges.preflight.preflight_job",
+        lambda job, stage: {"ok": True, "errors": [], "checks": {}},
+    )
+    queue = folder / "lipsync" / "queue.json"
+    output = folder / "lipsync" / "S2_L1" / "output" / "S2_L1_lipsync_720p.mp4"
+    result_path = folder / "lipsync" / "result-manifest.json"
+    output.parent.mkdir(parents=True)
+    output.write_bytes(b"synthetic rendered bytes; not a real render")
+    row = {
+        "id": "S2_L1", "folder": "S2_L1",
+        "output": "S2_L1/output/S2_L1_lipsync_720p.mp4",
+        "output_sha256": sha256(output), "expected_frames": 120, "expected_seconds": 5.0,
+    }
+    payload = {
+        "schema": "aaa-lipsync-result-v1", "signed_by": "Vibe Computer Code", "mode": "run",
+        "queue_path": str(queue.resolve()), "queue_sha256": sha256(queue),
+        "local_only": True, "api_calls": 0, "renders": 1, "ok": True, "valid": True,
+        "result_manifest": str(result_path.resolve()), "result_manifest_created": True,
+        "completed": [row], "failed": [], "not_run": [],
+        "runtime_ready": True, "missing_prerequisites": [],
+    }
+
+    def render_result(command):
+        result_path.write_text(json.dumps(payload), encoding="utf-8")
+        return ProcessResult(0, json.dumps(payload), "")
+
+    runner = FakeRunner(render_result)
+    result = execute_tool(
+        "lipsync", song["job"], ToolOptions(run=True, approve_lipsync_test=True), runner=runner,
+    )
+    assert result["status"] == "ok"
+    assert "--approve-test" in runner.commands[0].argv
+    data = store.load()
+    clip = data["shots"][1]["clips"][0]
+    assert clip["status"] == "RENDERED__TEST_ONLY__NOT_APPROVED"
+    assert clip["output_sha256"] == row["output_sha256"]
+    assert clip["duration_verification"] == "EXPECTED_WHOLE_FRAME_QUANTIZATION__NOT_MEASURED"
+    assert data["shots"][1]["status"] == "lipsync_rendered_test_only_not_approved"
+    assert data["inputs"]["lipsync_result"]["sha256"] == sha256(result_path)
 
 
 def test_draft_estimate_uses_current_file_and_tool_case_sensitive_kind(song):

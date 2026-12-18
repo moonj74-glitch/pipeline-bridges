@@ -398,6 +398,19 @@ class JobStore:
 
         return self.update("job", "set-output", mutate, details={"key": key, "path": str(path), "exists": exists})
 
+    def set_lipsync_dir(self, raw_path: str | os.PathLike[str]) -> dict:
+        root, queue, result = lipsync_output_paths(raw_path)
+
+        def mutate(data: dict) -> None:
+            data.setdefault("outputs", {}).update({
+                "lipsync_dir": str(root), "lipsync_queue": str(queue),
+                "lipsync_result": str(result),
+            })
+
+        return self.update("job", "set-lipsync-dir", mutate, details={
+            "lipsync_dir": str(root), "lipsync_queue": str(queue), "lipsync_result": str(result),
+        })
+
     def import_shotlist(self, raw_path: str | os.PathLike[str]) -> dict:
         imported = read_shotlist(raw_path)
 
@@ -597,6 +610,12 @@ def read_shotlist(raw_path: str | os.PathLike[str]) -> dict:
     }
 
 
+def lipsync_output_paths(raw_path: str | os.PathLike[str]) -> tuple[Path, Path, Path]:
+    """Approve a new cutter root and derive its contained queue/result paths."""
+    root = approved_path(raw_path, exists=False, folder=True)
+    return root, root / "queue.json", root / "result-manifest.json"
+
+
 def create_job(
     *,
     job_path: str | os.PathLike[str],
@@ -638,7 +657,10 @@ def create_job(
     if stills_dir:
         outputs["stills_dir"] = str(approved_path(stills_dir, exists=False, folder=True))
     if lipsync_dir:
-        outputs["lipsync_dir"] = str(approved_path(lipsync_dir, exists=False, folder=True))
+        root, queue, result = lipsync_output_paths(lipsync_dir)
+        outputs["lipsync_dir"] = str(root)
+        outputs["lipsync_queue"] = str(queue)
+        outputs["lipsync_result"] = str(result)
     data = {
         "manifest_type": MANIFEST_TYPE,
         "schema_version": SCHEMA_VERSION,

@@ -25,6 +25,19 @@ def _rejected_reparse(path: Path) -> bool:
     return False
 
 
+def _resolve_new_path(path: Path) -> Path:
+    """Resolve a new path through its nearest existing ancestor without creating it."""
+    missing = []
+    parent = path.parent
+    while not parent.exists() and parent.parent != parent:
+        missing.append(parent.name)
+        parent = parent.parent
+    base = parent.resolve(strict=True)
+    if not base.is_dir():
+        raise ValueError(f"Parent is not a folder: {base}")
+    return base.joinpath(*reversed(missing), path.name)
+
+
 def approved_path(raw: str | os.PathLike[str], *, exists: bool | None, folder: bool = False) -> Path:
     """Return a normal absolute C:\\Users\\jason path outside OneDrive.
 
@@ -44,7 +57,7 @@ def approved_path(raw: str | os.PathLike[str], *, exists: bool | None, folder: b
         raise ValueError("Redirected paths, symlinks, and reparse points are not allowed.")
     root = ROOT.resolve(strict=True)
     resolve_existing = exists is True or (exists is None and p.exists())
-    actual = p.resolve(strict=True) if resolve_existing else p.parent.resolve(strict=True) / p.name
+    actual = p.resolve(strict=True) if resolve_existing else _resolve_new_path(p)
     if not actual.is_relative_to(root) or str(actual).startswith(("\\\\", "//")):
         raise ValueError("Path resolves outside C:\\Users\\jason.")
     if "onedrive" in str(actual).lower() or _rejected_reparse(actual):

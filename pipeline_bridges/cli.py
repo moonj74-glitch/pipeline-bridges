@@ -8,6 +8,7 @@ import sys
 
 from .adapters import TOOL_NAMES, ToolError, ToolOptions, execute_tool
 from .job import JobStore, create_job, utc_now
+from .lipsync import execute_cut, plan_cut
 from .paths import exclusive_write_text
 from .preflight import STAGES, preflight_job, read_job_raw
 from .timeline import execute_timeline, plan_timeline
@@ -79,11 +80,25 @@ def _job_output(args: argparse.Namespace) -> dict:
     )
 
 
+def _job_lipsync_dir(args: argparse.Namespace) -> dict:
+    return JobStore(args.job).set_lipsync_dir(args.path)
+
+
+def _lipsync_cut(args: argparse.Namespace) -> dict:
+    store = JobStore(args.job)
+    if args.run:
+        return execute_cut(store)
+    result = plan_cut(store.load())
+    result["job_revision"] = store.load()["revision"]
+    return result
+
+
 def _run_tool(args: argparse.Namespace) -> dict:
     options = ToolOptions(
         preview=args.preview,
         run=args.run,
         approve_spend=args.approve_spend,
+        approve_lipsync_test=args.approve_lipsync_test,
         spend_ceiling_usd=args.spend_ceiling_usd,
         only=args.only,
         reference=args.reference,
@@ -217,6 +232,11 @@ def build_parser() -> argparse.ArgumentParser:
     output.add_argument("--folder", action=argparse.BooleanOptionalAction, default=None, help="Force folder/file validation with --folder/--no-folder (directory keys default to folder)")
     output.set_defaults(handler=_job_output)
 
+    lipsync_dir = job_commands.add_parser("set-lipsync-dir", help="Plan a new cutter root and its contained queue/result paths")
+    lipsync_dir.add_argument("--job", required=True)
+    lipsync_dir.add_argument("--path", required=True, help="New lipsync directory; queue.json and result-manifest.json are derived inside it")
+    lipsync_dir.set_defaults(handler=_job_lipsync_dir)
+
     preflight = commands.add_parser("preflight", help="Read-only stage validation before spend or sync")
     preflight.add_argument("--job", required=True)
     preflight.add_argument("--stage", choices=STAGES, default="spend")
@@ -229,6 +249,11 @@ def build_parser() -> argparse.ArgumentParser:
     timeline.add_argument("--run", action="store_true", help="Exclusively create the new timeline and record its hash")
     timeline.set_defaults(handler=_timeline)
 
+    cut = commands.add_parser("lipsync-cut", help="Plan or exclusively cut LRC/vocal clips and write a Lip Sync Studio queue")
+    cut.add_argument("--job", required=True)
+    cut.add_argument("--run", action="store_true", help="Create the new cutter directory, clips, and queue after preflight")
+    cut.set_defaults(handler=_lipsync_cut)
+
     run = commands.add_parser("run", help="Plan, preview, or explicitly run one tool through job.json")
     run.add_argument("--tool", choices=TOOL_NAMES, required=True)
     run.add_argument("--job", required=True)
@@ -236,6 +261,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--preview", action="store_true", help="Run only the tool's no-spend preview and record it")
     mode.add_argument("--run", action="store_true", help="Explicitly execute; paid tools also need spend approval")
     run.add_argument("--approve-spend", action="store_true", help="Only after Jason's explicit yes for this exact run and estimate")
+    run.add_argument("--approve-lipsync-test", action="store_true", help="Only after Jason's separate explicit yes for this local test render; never inferred")
     run.add_argument("--spend-ceiling-usd", type=float)
     run.add_argument("--only", type=int, nargs="*")
     run.add_argument("--reference")
@@ -266,6 +292,6 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(result, dict) and result.get("status") in ("partial", "failed"):
             return 1
         return 0
-    except (ValueError, OSError, TypeError, KeyError, ToolError) as exc:
+    except (ValueError, OSError, TypeError, KeyError, RuntimeError, ToolError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

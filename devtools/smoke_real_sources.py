@@ -62,11 +62,12 @@ def run(scratch: str) -> dict:
         for key, name in (
             ("lrc", "new.lrc"), ("stills_dir", "stills"), ("shotlist_dir", "shotlists"),
             ("animator_manifest", "animator.json"), ("render", "render.mp4"),
-            ("lipsync_queue", "queue.json"), ("lipsync_result", "queue-result.json"),
         ):
             store.set_output(key, folder / name)
+        store.set_lipsync_dir(folder / "lipsync")
         (folder / "animator.json").write_text("{}", encoding="utf-8")
-        (folder / "queue.json").write_text("{}", encoding="utf-8")
+        (folder / "lipsync").mkdir()
+        (folder / "lipsync" / "queue.json").write_text("{}", encoding="utf-8")
         job = store.load()
         tools = []
         for tool in ("shotlist", "lyric-timer", "draft-stills", "animator", "lipsync"):
