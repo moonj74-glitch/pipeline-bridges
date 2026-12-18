@@ -1,0 +1,12 @@
+# Signed: Vibe Computer Code
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*.egg-info/
+build/
+dist/
+*.log
+*.lock
+*.run.lock
+*.tmp

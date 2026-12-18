@@ -1,0 +1,195 @@
+{
+  "signed_by": "Vibe Computer Code",
+  "generated_at": "2026-12-18T18:05:08Z",
+  "mode": "PLAN_ONLY_NO_TOOL_PROCESS",
+  "runtime_retested": false,
+  "real_song_inputs": false,
+  "api_calls": 0,
+  "tools": [
+    {
+      "tool": "shotlist",
+      "plan": {
+        "tool": "shotlist",
+        "record_name": "shotlist-maker",
+        "argv": [
+          "C:\\Users\\jason\\AppData\\Local\\Python\\pythoncore-3.15-64\\python.exe",
+          "-m",
+          "shotlist_maker",
+          "make",
+          "C:\\Users\\jason\\.vibe\\scratch\\tmpk332zmme\\Source Smoke\\lyrics.txt",
+          "--out",
+          "C:\\Users\\jason\\.vibe\\scratch\\tmpk332zmme\\Source Smoke\\shotlists",
+          "--json",
+          "--audio",
+          "C:\\Users\\jason\\.vibe\\scratch\\tmpk332zmme\\Source Smoke\\song.wav",
+          "--dry-run"
+        ],
+        "cwd": "C:\\Users\\jason\\api-programs\\shotlist-maker",
+        "paid": false,
+        "estimate_usd": null,
+        "estimate_basis": "Use shotlist dry-run max_usd_total; no estimate is guessed before that preview",
+        "ceiling_comparison": "ADVISORY ONLY; underlying tool caps still apply",
+        "no_spend_evidence": {
+          "status": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED",
+          "path": "C:\\Users\\jason\\api-programs\\shotlist-maker\\shotlist_maker\\cli.py",
+          "sha256": "3fba832b57ce801b83f3b6ba04a99ca97c50abc27da23530391eb8e0360d2d11",
+          "checked_at": "2026-12-18T18:05:08Z",
+          "note": "Source evidence only; no claim that the external tool was executed during this build",
+          "preview_contract": "--dry-run present; verified source returns before client creation",
+          "overwrite_behavior": "VERSIONED_OUTPUTS__DRY_RUN_LOG_APPEND_VERIFIED_FROM_SOURCE",
+          "overwrite_evidence": {
+            "status": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED",
+            "path": "C:\\Users\\jason\\api-programs\\shotlist-maker\\shotlist_maker\\creditcore.py",
+            "sha256": "6be17c5979a8ba02b26ff14f7bdb426f0723b0934faad31ac712cd64e6e47b25",
+            "checked_at": "2026-12-18T18:05:08Z",
+            "note": "Source evidence only; no claim that the external tool was executed during this build"
+          }
+        }
+      }
+    },
+    {
+      "tool": "lyric-timer",
+      "plan": {
+        "tool": "lyric-timer",
+        "record_name": "lyric-timer",
+        "argv": [
+          "C:\\Users\\jason\\AppData\\Local\\Python\\pythoncore-3.15-64\\python.exe",
+          "-m",
+          "lyric_timer",
+          "--audio",
+          "C:\\Users\\jason\\.vibe\\scratch\\tmpk332zmme\\Source Smoke\\song.wav",
+          "--lyrics",
+          "C:\\Users\\jason\\.vibe\\scratch\\tmpk332zmme\\Source Smoke\\lyrics.txt",
+          "--output",
+          "C:\\Users\\jason\\.vibe\\scratch\\tmpk332zmme\\Source Smoke\\new.lrc",
+          "--json",
+          "--window",
+          "8",
+          "--threads",
+          "2"
+        ],
+        "cwd": "C:\\Users\\jason\\api-programs\\lyric-timer",
+        "paid": false,
+        "estimate_usd": 0.0,
+        "estimate_basis": "Source-verified local Whisper; runtime not retested; API estimate $0",
+        "ceiling_comparison": "ADVISORY ONLY; underlying tool caps still apply",
+        "no_spend_evidence": {
+          "status": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED",
+          "path": "C:\\Users\\jason\\api-programs\\lyric-timer\\lyric_timer\\cli.py",
+          "sha256": "ff56fbc2d056335a8d275f0d565ab0a6dbbd5c62cd60e0b2b2bc65aeba5becb8",
+          "checked_at": "2026-12-18T18:05:08Z",
+          "note": "Source evidence only; no claim that the external tool was executed during this build",
+          "overwrite_behavior": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED: new exclusive LRC output",
+          "overwrite_evidence": {
+            "status": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED",
+            "path": "C:\\Users\\jason\\api-programs\\lyric-timer\\lyric_timer\\cli.py",
+            "sha256": "ff56fbc2d056335a8d275f0d565ab0a6dbbd5c62cd60e0b2b2bc65aeba5becb8",
+            "checked_at": "2026-12-18T18:05:08Z",
+            "note": "Source evidence only; no claim that the external tool was executed during this build",
+            "overwrite_behavior": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED: new exclusive LRC output"
+          }
+        }
+      }
+    },
+    {
+      "tool": "draft-stills",
+      "plan": {
+        "tool": "draft-stills",
+        "record_name": "draft-stills",
+        "argv": [
+          "C:\\Users\\jason\\AppData\\Local\\Python\\pythoncore-3.15-64\\python.exe",
+          "-m",
+          "draft_stills",
+          "--shotlist",
+          "C:\\Users\\jason\\.vibe\\scratch\\tmpk332zmme\\Source Smoke\\shotlist.json",
+          "--output",
+          "C:\\Users\\jason\\.vibe\\scratch\\tmpk332zmme\\Source Smoke\\stills",
+          "--json"
+        ],
+        "cwd": "C:\\Users\\jason\\api-programs\\draft-stills",
+        "paid": false,
+        "estimate_usd": 0.25,
+        "estimate_basis": "ESTIMATE $0.25 per current image_prompt call; actual gpt-image-2 price DO NOT KNOW; end frames are not generated or included",
+        "ceiling_comparison": "ADVISORY ONLY; underlying tool caps still apply",
+        "no_spend_evidence": {
+          "status": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED",
+          "path": "C:\\Users\\jason\\api-programs\\draft-stills\\draft_stills\\cli.py",
+          "sha256": "20b4d2d9c9ab13c46f74c6e8afd7cdae02c454148336052e9f6fa16b55cd7338",
+          "checked_at": "2026-12-18T18:05:08Z",
+          "note": "Source evidence only; no claim that the external tool was executed during this build",
+          "preview_contract": "--run omitted; verified source returns before the image API call",
+          "overwrite_behavior": "BRIDGE_REQUIRES_NEW_FOLDER; current resume run-manifest rewrite is a labeled hazard",
+          "overwrite_evidence": {
+            "status": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED",
+            "note": "Existing images are skipped, but manifest_path.write_text can rewrite run-manifest.json on resume; bridge refuses existing stills_dir for execution"
+          }
+        }
+      }
+    },
+    {
+      "tool": "animator",
+      "plan": {
+        "tool": "animator",
+        "record_name": "offline-music-animator",
+        "argv": [
+          "node",
+          "C:\\Users\\jason\\api-programs\\offline-music-animator\\animator.js",
+          "C:\\Users\\jason\\.vibe\\scratch\\tmpk332zmme\\Source Smoke\\animator.json",
+          "--dry-run"
+        ],
+        "cwd": "C:\\Users\\jason\\api-programs\\offline-music-animator",
+        "paid": false,
+        "estimate_usd": 0.0,
+        "estimate_basis": "Source-verified local FFmpeg/exclusive publish; runtime not retested; API estimate $0",
+        "ceiling_comparison": "ADVISORY ONLY; underlying tool caps still apply",
+        "no_spend_evidence": {
+          "status": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED",
+          "path": "C:\\Users\\jason\\api-programs\\offline-music-animator\\animator.js",
+          "sha256": "e52125ee1ec7d044c17bec08683dc139a4a89919c23f376a7d0b11f63c76b06f",
+          "checked_at": "2026-12-18T18:05:08Z",
+          "note": "Source evidence only; no claim that the external tool was executed during this build",
+          "overwrite_behavior": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED: COPYFILE_EXCL publish",
+          "overwrite_evidence": {
+            "status": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED",
+            "path": "C:\\Users\\jason\\api-programs\\offline-music-animator\\animator.js",
+            "sha256": "e52125ee1ec7d044c17bec08683dc139a4a89919c23f376a7d0b11f63c76b06f",
+            "checked_at": "2026-12-18T18:05:08Z",
+            "note": "Source evidence only; no claim that the external tool was executed during this build",
+            "overwrite_behavior": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED: COPYFILE_EXCL publish"
+          }
+        }
+      }
+    },
+    {
+      "tool": "lipsync",
+      "plan": {
+        "tool": "lipsync",
+        "record_name": "lip-sync-studio",
+        "argv": [
+          "C:\\Users\\jason\\AppData\\Local\\Python\\pythoncore-3.15-64\\python.exe",
+          "-m",
+          "lipsync.queue",
+          "C:\\Users\\jason\\.vibe\\scratch\\tmpk332zmme\\Source Smoke\\queue.json"
+        ],
+        "cwd": "C:\\Users\\jason\\CodeTests\\lip-sync-studio",
+        "paid": false,
+        "estimate_usd": 0.0,
+        "estimate_basis": "Source-verified local Rhubarb/FFmpeg; runtime not retested; separate test only, Jason review required",
+        "ceiling_comparison": "ADVISORY ONLY; underlying tool caps still apply",
+        "no_spend_evidence": {
+          "status": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED",
+          "path": "C:\\Users\\jason\\CodeTests\\lip-sync-studio\\lipsync\\audio.py",
+          "sha256": "9b8e1f6f442b0d87fa524f063e962495456df42e1c1afd3135c126ecf61d006c",
+          "checked_at": "2026-12-18T18:05:08Z",
+          "note": "Source evidence only; no claim that the external tool was executed during this build",
+          "overwrite_behavior": "DO NOT KNOW until item 4(d) native queue/no-overwrite guard lands",
+          "overwrite_evidence": {
+            "status": "DO NOT KNOW",
+            "note": "LSS v0.1 render.py currently uses ffmpeg -y; queue execution is not authorized by this adapter yet"
+          }
+        }
+      }
+    }
+  ],
+  "note": "Source evidence and command planning only; external runtime behavior is not retested"
+}

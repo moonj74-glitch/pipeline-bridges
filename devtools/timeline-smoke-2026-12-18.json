@@ -1,0 +1,26 @@
+{
+  "signed_by": "Vibe Computer Code",
+  "date": "2026-12-18",
+  "synthetic_only": true,
+  "real_tool_or_api_or_spend": false,
+  "plan_returncode": 0,
+  "run_returncode": 0,
+  "reinspect_returncode": 0,
+  "second_run_returncode": 2,
+  "second_run_stderr_sha256": "278220aae4347e8b83877a972c1ba1738e7fbf2dda42e77dfbd762e071724f42",
+  "output_sha256": "bac9c052879451e40561cc0f668ca2feb35bc761f34cf9a5a293f161c24b21cf",
+  "recorded_sha256": "bac9c052879451e40561cc0f668ca2feb35bc761f34cf9a5a293f161c24b21cf",
+  "timeline_signed_by": "Vibe Computer Code",
+  "shot_file_map": {
+    "7": "001_7.png",
+    "3": "002_3.png"
+  },
+  "provenance": "CURRENT_BYTES_HASHED__GENERATION_PROVENANCE_UNVERIFIED",
+  "animator_manifest_status": "NOT_GENERATED",
+  "doubtful_second_line": true,
+  "confidence_match": "INDEX_AND_TEXT_START",
+  "job_tool_status": "ok",
+  "job_revision": 8,
+  "original_unchanged_after_refused_second_run": true,
+  "errors": []
+}

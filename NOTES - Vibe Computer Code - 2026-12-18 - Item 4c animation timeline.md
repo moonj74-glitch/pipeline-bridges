@@ -1,0 +1,30 @@
+# NOTES - Vibe Computer Code - 2026-12-18 - Item 4c animation timeline
+
+1. Date: 2026-12-18.
+2. Name: Vibe Computer Code, the coding seat on Jason Moon's PC.
+3. What changed:
+   - Added `C:\Users\jason\api-programs\pipeline-bridges\pipeline_bridges\timeline.py` and updated `adapters.py`, `cli.py`, and `preflight.py` in that package.
+   - Added `C:\Users\jason\api-programs\pipeline-bridges\tests\test_timeline.py`; updated `tests\test_adapters.py` and `tests\test_preflight.py`.
+   - Added `C:\Users\jason\api-programs\pipeline-bridges\devtools\smoke_timeline.py`, `timeline-smoke-2026-12-18.json`, and `timeline-smoke-2026-12-18-final.json`.
+   - Updated `C:\Users\jason\api-programs\pipeline-bridges\README.md`.
+   - Filed this note in the package, at `C:\Users\jason\Dropbox\AAA - Music Videos\AI TESTS\01 Submissions\Vibe\NOTES - Vibe Computer Code - 2026-12-18 - Item 4c animation timeline.md`, and in Google Drive `AI TESTS / 01 Submissions / Vibe` (active folder ID `1lI-beFFNDAU6qmd0Z4NPbKEdX9ESyqFO`).
+4. Why: item 4(c), one signed `animation_timeline.json` review merge for the current shotlist, lyric-timer LRC/confidence output, and draft-stills preview/run output, with explicit provenance and no silent creative approval.
+5. State left:
+   - `py -m pipeline_bridges timeline --job ...` is a read-only plan and permits re-inspection after a timeline exists. `--run` requires a new output, re-hashes inputs after pinning the `running` revision, exclusively creates the file, and records its SHA-256/history in `job.json`. A second run refuses without changing bytes. Failures record failed/recovery state and do not delete partial artifacts.
+   - The signed `aaa-animation-timeline` is `REVIEW_DRAFT__CANDIDATES_ONLY__NO_RENDER_AUTHORIZED`. Audio, shotlist, LRC, and run-manifest bytes are hash-checked. Draft-stills records must carry matching shotlist path/hash and an explicit full/partial `only` filter; missing or stale pins fail closed.
+   - Still mapping reproduces the actual case-sensitive prompt rules and enumeration. `--only` filters before filenames restart at `001`; outside non-lip shots are `not_evaluated__outside_recorded_only_filter`, while lip-sync remains `not_applicable_lip_sync`. Preview rows must match exactly. Run saved/skipped/failed sets must be ordered and disjoint; `generated_files` and the bridge payload must agree; missing files, unexpected folder entries, and manifest contradictions fail closed.
+   - Current candidate bytes are hashed, but generation provenance is explicitly UNVERIFIED. Every image remains `CANDIDATE_ONLY__NOT_APPROVED`; preview claims no generated file. This note supersedes the item 4(b) note's earlier case-insensitive estimate wording: kind handling now matches the actual tool and noncanonical variants are rejected before spend.
+   - Shot times, centisecond LRC starts, end/motion prompts, routes, scores/stamps, and doubtful sources are preserved. Report/LRC joining allows the verified millisecond-versus-centisecond quantization difference (0.0056s tolerance). Unmatched report rows and lyrics without a containing shot remain visible. Word-level times are labeled NOT_PRESENT when absent from saved outputs.
+   - Line ends derive only from the next start or an explicit final end and are labeled not measured. Absent/duplicate/equal final boundaries remain DO NOT KNOW with distinct labels; internal gaps remain DO NOT KNOW. Unreviewed timelines are allowed only as `REVIEW_REQUIRED` review drafts with warnings; spend/sync gates still fail closed.
+   - `animator_manifest` is `NOT_GENERATED`: width, height, fps, output, zoom, and pan require Jason's creative inputs and are not invented.
+   - Verification actually run by Vibe Computer Code: `py -m pytest` → **73 passed in 21.02s**. Final actual subprocess smoke `py devtools/smoke_timeline.py` → plan 0, run 0, re-inspection 0, second run 2; output and recorded SHA-256 both `9adfc53d75b3dcd3655cea88c81b37f667c191d001cab1eeae019db61918f2cb`; map `7 → 001_7.png`, `3 → 002_3.png`; doubtful/confidence data preserved; original unchanged after refused second run. Read-back: `devtools/timeline-smoke-2026-12-18-final.json`.
+   - Three independent static read-only review rounds completed. Round one found a real quantization join bug, unreviewed-draft blocking, and `--only` incompatibility; those were fixed. Round two confirmed the high/medium closures and found only lows; those were fixed. The final narrow round confirmed the low closures and no high/blocking regression. Reviewers did not execute the suite or smoke; results above are my executions.
+   - Initial fixture/expected-error failures were corrected and are not counted as passes. No real song, external tool process, API call, render, paid run, or user original media was touched. No user original was overwritten or deleted; `offline-music-animator-v2` and pre-existing uncommitted files in other repos were not modified.
+6. Open:
+   - Item 4(d) clip cutter/native Lip Sync queue and renderer no-overwrite guard; Lip Sync preview/run remain refused until its native queue, no-render evidence, preflight wiring, and guard land.
+   - Candidate hashes prove current bytes only, not which process generated them. External-tool runtime remains unverified unless separately stated. A pathological pair of identical lyric texts within the 5.6ms join window could swap score/stamp; the used-row set bounds this and no such real-song case was tested. Invalid strict timing inequalities remain hard errors even for drafts. Filtered/resume folders with extra entries are intentionally refused.
+   - No real-song manifest/timeline was created and no animator manifest was generated; Jason's render settings and creative approvals remain open.
+   - `gpt-image-2` exact price and real Lip Sync Python/.venv/mouth coordinates remain DO NOT KNOW; no paid run was made. PLAUD export path remains DO NOT KNOW; RCC watch is unrun.
+   - Duplicate Drive `Vibe` folder (older ID `1xNWcevXPf302-HyhFuJalaeh6r-ostok`) remains untouched. No commit or push was made; any remote/publication decision remains Jason's.
+
+— Vibe Computer Code

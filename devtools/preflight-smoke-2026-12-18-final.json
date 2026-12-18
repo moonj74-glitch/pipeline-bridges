@@ -1,0 +1,27 @@
+{
+  "signed_by": "Vibe Computer Code",
+  "date": "2026-12-18",
+  "synthetic_only": true,
+  "real_tool_or_api_or_spend": false,
+  "command": "py -m pipeline_bridges preflight --stage spend (synthetic job)",
+  "returncode": 0,
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "report_created": true,
+  "report_ok": true,
+  "report_signed_by": "Vibe Computer Code",
+  "stage": "spend",
+  "checks": [
+    "audio_duration",
+    "input_audio",
+    "input_lyrics",
+    "job_schema",
+    "lrc_coverage",
+    "lrc_time_order",
+    "output_shotlist_dir",
+    "output_stills_dir",
+    "shot_content",
+    "shot_numbers_unique",
+    "shotlist_hash"
+  ],
+  "errors": []
+}
