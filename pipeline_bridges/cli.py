@@ -214,7 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
     output.add_argument("--key", required=True)
     output.add_argument("--path", required=True)
     output.add_argument("--exists", action="store_true", help="Record an existing result instead of requiring a new path")
-    output.add_argument("--folder", action="store_true", default=None, help="Force folder validation (directory keys default to folder)")
+    output.add_argument("--folder", action=argparse.BooleanOptionalAction, default=None, help="Force folder/file validation with --folder/--no-folder (directory keys default to folder)")
     output.set_defaults(handler=_job_output)
 
     preflight = commands.add_parser("preflight", help="Read-only stage validation before spend or sync")

@@ -40,6 +40,13 @@ def test_init_set_output_plan_and_show(tmp_path, capsys):
     ])
     assert code == 0, err
 
+    code, out, err = invoke(capsys, [
+        "job", "set-output", "--job", str(job), "--key", "shotlist_dir",
+        "--path", str(folder / "explicit-file-output"), "--no-folder",
+    ])
+    assert code == 0, err
+    assert JobStore(job).load()["outputs"]["shotlist_dir"].endswith("explicit-file-output")
+
     code, out, err = invoke(capsys, ["run", "--tool", "lyric-timer", "--job", str(job)])
     assert code == 0, err
     plan = json.loads(out)

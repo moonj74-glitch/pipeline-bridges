@@ -243,7 +243,7 @@ def test_paid_adapter_runs_preflight_before_fake_process(valid_song, monkeypatch
             self.commands.append(command)
             stills.mkdir()
             manifest = {
-                "generated": "2026-12-18T00:00:00Z", "model": "gpt-image-2",
+                "generated": "2026-12-18T00:00:00Z", "model": "gpt-image-2", "mode": "run",
                 "saved": [1], "skipped_existing": [], "failed": [], "output": str(stills),
             }
             (stills / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -407,3 +407,50 @@ def test_ffprobe_json_branch_and_start_time_guard(valid_song, monkeypatch):
     monkeypatch.setattr("pipeline_bridges.preflight.subprocess.run", late_start)
     with pytest.raises(ValueError, match="start_time"):
         probe_duration(audio, valid_song["store"].load())
+
+
+def test_missing_song_folder_returns_failed_report_instead_of_crashing(valid_song):
+    data = valid_song["store"].load()
+    del data["song_folder"]
+    report = preflight_job(data, "stills")
+    assert not report["ok"]
+    assert not report["checks"]["job_schema"]["ok"]
+    assert not report["checks"]["output_stills_dir"]["ok"]
+    assert any("song_folder" in error for error in report["errors"])
+
+
+def test_malformed_lrc_stamp_is_an_error_not_a_silently_dropped_line(valid_song):
+    rewrite_lrc(valid_song, "[00:00.00]First line\n[00:123.00]Must not disappear\n")
+    report = preflight_job(valid_song["store"].load(), "stills")
+    assert not report["ok"]
+    assert not report["checks"]["lrc_read"]["ok"]
+    assert any("malformed timestamp" in error for error in report["errors"])
+
+
+@pytest.mark.parametrize("kind", ["title_card", "still_with_moves"])
+def test_additional_allowed_shot_kinds_are_exercised(valid_song, kind):
+    def change_kind(payload):
+        payload["shot_list"]["sections"][0]["shots"][0]["kind"] = kind
+
+    rewrite_shotlist(valid_song, change_kind)
+    report = preflight_job(valid_song["store"].load(), "stills")
+    assert report["ok"], report["errors"]
+    assert report["checks"]["shot_content"]["details"]["shots"] == 2
+
+
+def test_unreadable_current_shotlist_does_not_report_stale_embedded_shots(valid_song):
+    valid_song["shotlist"].write_text("{not valid json", encoding="utf-8")
+    entry = path_entry(valid_song["shotlist"])
+    valid_song["store"].update(
+        "fixture", "pin-unreadable-shotlist",
+        lambda data: data["inputs"].update({"shotlist": entry}),
+    )
+    assert len(valid_song["store"].load()["shots"]) == 2
+    report = preflight_job(valid_song["store"].load(), "stills")
+    assert not report["ok"]
+    assert not report["checks"]["shotlist_read"]["ok"]
+    assert report["checks"]["shots_present"]["details"]["count"] == 0
+    assert "shot_content" not in report["checks"]
+
+
+# Signed: Vibe Computer Code.

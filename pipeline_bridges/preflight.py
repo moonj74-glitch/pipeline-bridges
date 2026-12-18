@@ -110,7 +110,7 @@ def _output_path(job: dict, key: str, report: dict, *, mode: str, folder: bool =
             raise ValueError(f"outputs.{key} escapes the song folder: {path}")
         _check(report, f"output_{key}", True, {"path": str(path), "mode": mode})
         return path
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, KeyError) as exc:
         _check(report, f"output_{key}", False, {"key": key, "mode": mode}, error=str(exc))
         return None
 
@@ -137,7 +137,7 @@ def _raw_shots(job: dict, report: dict) -> tuple[list[dict], bool]:
         return shots, True
     except (ValueError, OSError, json.JSONDecodeError, AttributeError) as exc:
         _check(report, "shotlist_read", False, {"entry": entry}, error=f"Could not read current shotlist: {exc}")
-        return list(job.get("shots", [])), False
+        return [], False
 
 
 def _embedded(job: dict, number: object) -> dict:

@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import stat
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -81,13 +82,50 @@ def validate_job(data: object) -> dict:
         raise ValueError(f"Not an {MANIFEST_TYPE} v{SCHEMA_VERSION} manifest; refusing a different job.json")
     if data.get("signed_by") != SIGNED_BY:
         raise ValueError(f"job.json must be signed by {SIGNED_BY}")
-    if not isinstance(data.get("revision"), int) or data["revision"] < 1:
+    if not isinstance(data.get("revision"), int) or isinstance(data.get("revision"), bool) or data["revision"] < 1:
         raise ValueError("job.json revision must be a positive integer")
     if not str(data.get("song_title", "")).strip():
         raise ValueError("job.json needs a song_title")
+    song_folder = data.get("song_folder")
+    if not isinstance(song_folder, str) or not song_folder.strip():
+        raise ValueError("job.json.song_folder must be a non-empty absolute path string")
+    try:
+        approved_path(song_folder, exists=True, folder=True)
+    except (ValueError, OSError) as exc:
+        raise ValueError(f"job.json.song_folder is not an approved existing folder: {exc}") from exc
+    for key in ("created_at", "updated_at"):
+        value = data.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"job.json.{key} must be an ISO-8601 timestamp")
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(f"job.json.{key} must be an ISO-8601 timestamp") from exc
+        if parsed.tzinfo is None:
+            raise ValueError(f"job.json.{key} must include a timezone")
     for key in ("inputs", "outputs", "characters", "tools", "tool_paths", "runtimes", "timing"):
         if not isinstance(data.get(key), dict):
             raise ValueError(f"job.json.{key} must be an object")
+    for key, entry in data["inputs"].items():
+        if entry is None:
+            continue
+        if not isinstance(entry, dict) or not str(entry.get("path", "")).strip():
+            raise ValueError(f"job.json.inputs.{key} must be null or an object with a path")
+        digest = entry.get("sha256")
+        if key != "reference_dir" and digest is not None and not re.fullmatch(r"[0-9a-f]{64}", str(digest)):
+            raise ValueError(f"job.json.inputs.{key}.sha256 must be a lowercase SHA-256")
+    for key, entry in data["outputs"].items():
+        if entry is None:
+            continue
+        if isinstance(entry, str):
+            if not entry.strip():
+                raise ValueError(f"job.json.outputs.{key} must not be empty")
+            continue
+        if not isinstance(entry, dict) or not str(entry.get("path", "")).strip():
+            raise ValueError(f"job.json.outputs.{key} must be null, a path string, or an object with a path")
+        digest = entry.get("sha256")
+        if digest is not None and not re.fullmatch(r"[0-9a-f]{64}", str(digest)):
+            raise ValueError(f"job.json.outputs.{key}.sha256 must be a lowercase SHA-256")
     for key in ("duration_seconds", "last_line_end_seconds"):
         value = data["timing"].get(key)
         if value is not None and (
@@ -174,10 +212,26 @@ def _job_lock(path: Path, lock_suffix: str = ".lock"):
     lock_path = path.with_name(path.name + lock_suffix)
     if lock_path.is_symlink() or (lock_path.exists() and not lock_path.is_file()):
         raise ValueError(f"Job lock is not a regular file: {lock_path}")
-    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_BINARY", 0), 0o600)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        raise ValueError(f"Could not open a safe regular job lock: {lock_path}: {exc}") from exc
     acquired = False
     try:
-        if os.fstat(descriptor).st_size == 0:
+        opened = os.fstat(descriptor)
+        try:
+            linked = lock_path.lstat()
+        except OSError as exc:
+            raise ValueError(f"Job lock disappeared during open: {lock_path}") from exc
+        if (
+            lock_path.is_symlink()
+            or not stat.S_ISREG(opened.st_mode)
+            or not stat.S_ISREG(linked.st_mode)
+            or (opened.st_dev, opened.st_ino) != (linked.st_dev, linked.st_ino)
+        ):
+            raise ValueError(f"Job lock is not the same regular file that was opened: {lock_path}")
+        if opened.st_size == 0:
             os.write(descriptor, b"0")
         os.lseek(descriptor, 0, os.SEEK_SET)
         if os.name == "nt":
@@ -291,6 +345,8 @@ class JobStore:
                 )
             data = copy.deepcopy(current)
             mutate(data)
+            if data["history"] != current["history"]:
+                raise ValueError("job.json history is append-only; existing entries cannot be changed")
             data["revision"] = current["revision"] + 1
             data["updated_at"] = utc_now()
             data.setdefault("history", []).append({

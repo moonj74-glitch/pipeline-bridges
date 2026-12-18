@@ -428,8 +428,8 @@ def _validate_payload(command: Command, payload: dict, for_run: bool) -> None:
         payload.get("mode") != "run" or payload.get("api_calls") != 0 or payload.get("local_only") is not True
     ):
         raise ValueError("Lyric-timer run did not prove local-only/zero-API execution")
-    if tool == "draft-stills" and payload.get("mode") not in (None, "run"):
-        raise ValueError("Draft-stills run returned an unexpected mode")
+    if tool == "draft-stills" and payload.get("mode") != "run":
+        raise ValueError("Draft-stills run did not report mode=run")
     if tool == "shotlist" and payload.get("dry_run") is True:
         raise ValueError("Shotlist paid run unexpectedly returned a dry-run report")
 

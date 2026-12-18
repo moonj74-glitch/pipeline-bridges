@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
 from pipeline_bridges.adapters import (
+    Command,
     ProcessResult,
     _shotlist_import,
+    _validate_payload,
     ToolError,
     ToolOptions,
     build_command,
@@ -376,3 +379,18 @@ def test_invalid_generated_shotlist_is_recorded_as_post_spend_failure(song, monk
     assert data["tools"]["shotlist-maker"]["status"] == "failed"
     failure = next(row for row in data["history"] if row["action"] == "run-failed")
     assert "Shot numbers must be unique" in failure["details"]["error"]
+
+
+def test_draft_run_payload_must_explicitly_report_run_mode():
+    command = Command(
+        tool="draft-stills", record_name="draft-stills", argv=[], cwd=Path("."),
+        paid=True, estimate_usd=1.0, estimate_basis="synthetic", no_spend_evidence={},
+    )
+    with pytest.raises(ValueError, match="mode=run"):
+        _validate_payload(command, {}, for_run=True)
+    with pytest.raises(ValueError, match="mode=run"):
+        _validate_payload(command, {"mode": "preview"}, for_run=True)
+    _validate_payload(command, {"mode": "run"}, for_run=True)
+
+
+# Signed: Vibe Computer Code.

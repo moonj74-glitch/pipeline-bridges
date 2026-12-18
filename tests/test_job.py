@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,20 @@ from pipeline_bridges.job import JobStore, create_job, shot_face_reference, shot
 from pipeline_bridges.paths import path_entry, sha256
 
 from conftest import shotlist_payload
+
+
+def _execution_lock_worker(job_path, entered, release, outcome, hold):
+    """Spawn-safe synthetic lock probe; no media, API, or real song."""
+    try:
+        with JobStore(job_path).execution_lock():
+            entered.put("entered")
+            if hold and not release.wait(15):
+                outcome.put("timeout")
+                return
+            outcome.put("released")
+    except Exception as exc:  # returned to the parent as test evidence
+        entered.put("error")
+        outcome.put(f"{type(exc).__name__}: {exc}")
 
 
 def test_create_is_exclusive_and_signed(song):
@@ -154,3 +169,96 @@ def test_interrupted_create_leaves_no_partial_final_file(song, tmp_path, monkeyp
         JobStore(target).create(data)
     assert not target.exists()
     assert list(tmp_path.glob("interrupted-job.json.*.tmp")) == []
+
+
+def test_missing_song_folder_is_a_schema_error_not_a_key_error(song):
+    payload = json.loads(song["job"].read_text(encoding="utf-8"))
+    del payload["song_folder"]
+    song["job"].write_text(json.dumps(payload), encoding="utf-8")
+    before = song["job"].read_bytes()
+    with pytest.raises(ValueError, match="song_folder"):
+        JobStore(song["job"]).load()
+    assert song["job"].read_bytes() == before
+
+
+def test_bad_timestamps_and_input_entries_are_refused_without_write(song):
+    store = JobStore(song["job"])
+    before = song["job"].read_bytes()
+    with pytest.raises(ValueError, match="created_at"):
+        store.update("fixture", "bad-created-at", lambda data: data.update({"created_at": "yesterday"}))
+    assert song["job"].read_bytes() == before
+    with pytest.raises(ValueError, match="inputs.audio"):
+        store.update(
+            "fixture", "bad-input", lambda data: data["inputs"].update({
+                "audio": str(song["audio"]),
+            }),
+        )
+    assert song["job"].read_bytes() == before
+
+
+def test_existing_history_cannot_be_modified(song):
+    store = JobStore(song["job"])
+    before = song["job"].read_bytes()
+
+    def rewrite_history(data):
+        data["history"][0]["action"] = "rewritten"
+
+    with pytest.raises(ValueError, match="append-only"):
+        store.update("fixture", "rewrite-history", rewrite_history)
+    assert song["job"].read_bytes() == before
+
+
+def test_job_lock_symlink_is_refused_without_touching_target(song, tmp_path):
+    target = tmp_path / "lock-target"
+    target.write_bytes(b"preserve")
+    lock = Path(str(song["job"]) + ".lock")
+    try:
+        lock.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"Windows symlink fixture unavailable: {exc}")
+    before = song["job"].read_bytes()
+    with pytest.raises(ValueError, match="regular file"):
+        JobStore(song["job"]).record("fixture", "must-not-write", "failed")
+    assert target.read_bytes() == b"preserve"
+    assert song["job"].read_bytes() == before
+
+
+def test_execution_lock_excludes_a_second_process(song):
+    context = multiprocessing.get_context("spawn")
+    release = context.Event()
+    first_entered = context.Queue()
+    first_outcome = context.Queue()
+    second_entered = context.Queue()
+    second_outcome = context.Queue()
+    first = context.Process(
+        target=_execution_lock_worker,
+        args=(str(song["job"]), first_entered, release, first_outcome, True),
+    )
+    second = None
+    first.start()
+    try:
+        assert first_entered.get(timeout=20) == "entered"
+        second = context.Process(
+            target=_execution_lock_worker,
+            args=(str(song["job"]), second_entered, release, second_outcome, False),
+        )
+        second.start()
+        assert second_entered.get(timeout=20) == "error"
+        assert "Another process is using this job" in second_outcome.get(timeout=5)
+        release.set()
+        assert first_outcome.get(timeout=20) == "released"
+        first.join(timeout=20)
+        second.join(timeout=20)
+        assert first.exitcode == 0
+        assert second.exitcode == 0
+    finally:
+        release.set()
+        for process in (first, second):
+            if process is not None:
+                process.join(timeout=5)
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=5)
+
+
+# Signed: Vibe Computer Code.

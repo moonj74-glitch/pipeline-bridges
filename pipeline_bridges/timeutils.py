@@ -34,6 +34,7 @@ def parse_time(value: object) -> float | None:
 
 _LRC_LINE = re.compile(r"^\s*((?:\[\d+:\d{1,2}(?:[.:]\d+)?\])+)\s*(.*)$")
 _LRC_STAMP = re.compile(r"\[(\d+):(\d{1,2})(?:[.:](\d+))?\]")
+_LRC_LIKE = re.compile(r"^\s*\[\d")
 
 
 def parse_lrc(text: str) -> list[dict]:
@@ -46,7 +47,11 @@ def parse_lrc(text: str) -> list[dict]:
     for number, raw in enumerate(text.splitlines(), 1):
         match = _LRC_LINE.match(raw)
         if not match:
+            if _LRC_LIKE.match(raw):
+                raise ValueError(f"LRC line {number}: malformed timestamp; refusing to drop a possible lyric line")
             continue
+        if _LRC_LIKE.match(match.group(2)):
+            raise ValueError(f"LRC line {number}: malformed additional timestamp; refusing to drop a possible lyric line")
         stamps = _LRC_STAMP.findall(match.group(1))
         for minutes, seconds, fraction in stamps:
             if int(seconds) >= 60:
