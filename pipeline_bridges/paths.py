@@ -4,38 +4,66 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 from pathlib import Path
 
 ROOT = Path(r"C:\Users\jason")
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 AUDIO_EXTS = {".wav", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".aiff", ".aif"}
 
+_REPARSE_ATTRIBUTE = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT
 
-def _rejected_reparse(path: Path) -> bool:
-    """Refuse symlinks/reparse points in every existing component."""
-    for candidate in (path, *path.parents):
+
+def _normcase(text: str) -> str:
+    """Case folding hook; tests patch this to simulate Windows on other OSes."""
+    return os.path.normcase(text)
+
+
+def _norm(text: str) -> str:
+    return _normcase(os.path.normpath(text))
+
+
+def _within_root_lexical(p: Path) -> bool:
+    """Pure lexical containment check against ROOT; performs no filesystem calls."""
+    root_text = _norm(str(ROOT))
+    text = _norm(str(p))
+    sep = "\\" if "\\" in root_text else os.sep
+    return text == root_text or text.startswith(root_text + sep)
+
+
+def _is_reparse(st: os.stat_result) -> bool:
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & _REPARSE_ATTRIBUTE)
+
+
+def _component_walk(p: Path) -> tuple[Path, bool, os.stat_result | None]:
+    """Validate every existing component of p, ancestor first, with no-follow metadata.
+
+    Returns (path, found, last_stat): path is p rebuilt lexically from the nearest
+    verified existing component, found reports whether the full path exists, and
+    last_stat is the no-follow stat of the deepest existing component (None only if
+    even the anchor is absent). Raises ValueError on symlinks/reparse points and on
+    any unreadable metadata other than genuine absence (fail closed).
+    """
+    parts = p.parts
+    current = Path(parts[0])
+    last_stat: os.stat_result | None = None
+    for index in range(len(parts)):
+        if index:
+            current = current / parts[index]
         try:
-            stat = candidate.lstat()
-        except (FileNotFoundError, OSError):
-            continue
-        if candidate.is_symlink() or (getattr(stat, "st_file_attributes", 0) & 1024):
-            return True
-        if candidate.parent == candidate:
-            break
-    return False
-
-
-def _resolve_new_path(path: Path) -> Path:
-    """Resolve a new path through its nearest existing ancestor without creating it."""
-    missing = []
-    parent = path.parent
-    while not parent.exists() and parent.parent != parent:
-        missing.append(parent.name)
-        parent = parent.parent
-    base = parent.resolve(strict=True)
-    if not base.is_dir():
-        raise ValueError(f"Parent is not a folder: {base}")
-    return base.joinpath(*reversed(missing), path.name)
+            st = os.lstat(current)
+        except (FileNotFoundError, NotADirectoryError):
+            tail = parts[index + 1:]
+            return (current.joinpath(*tail) if tail else current, False, last_stat)
+        except OSError as exc:
+            raise ValueError(f"Cannot verify path safely (unreadable metadata): {current}") from exc
+        if _is_reparse(st):
+            raise ValueError("Redirected paths, symlinks, and reparse points are not allowed.")
+        last_stat = st
+        if index < len(parts) - 1 and not stat.S_ISDIR(st.st_mode):
+            tail = parts[index + 1:]
+            return (current.joinpath(*tail), False, last_stat)
+    return current, True, last_stat
 
 
 def approved_path(raw: str | os.PathLike[str], *, exists: bool | None, folder: bool = False) -> Path:
@@ -43,32 +71,36 @@ def approved_path(raw: str | os.PathLike[str], *, exists: bool | None, folder: b
 
     exists=True requires an existing input of the requested type; False requires
     a new output; None revalidates safety/type while allowing either state.
+    Pure lexical checks run before any filesystem metadata call; metadata is then
+    read ancestor-first with no-follow semantics and failures close the gate.
     Exclusive creation still happens at the final write/mkdir to close races.
     """
     p = Path(raw)
     text = str(p)
-    if not p.is_absolute() or p.drive.lower() != "c:" or text.startswith(("\\\\", "//")):
+    root_drive = ROOT.drive.lower()
+    if not p.is_absolute() or (root_drive and p.drive.lower() != root_drive) or text.startswith(("\\\\", "//")):
         raise ValueError("Use an absolute local path on C: outside OneDrive.")
     if ":" in text[2:] or ".." in p.parts or any(part.endswith((" ", ".")) for part in p.parts):
         raise ValueError("Use a normal absolute path without '..', extra colons, or trailing spaces/dots.")
     if "onedrive" in text.lower():
         raise ValueError("OneDrive paths are not allowed.")
-    if _rejected_reparse(p):
-        raise ValueError("Redirected paths, symlinks, and reparse points are not allowed.")
-    root = ROOT.resolve(strict=True)
-    resolve_existing = exists is True or (exists is None and p.exists())
-    actual = p.resolve(strict=True) if resolve_existing else _resolve_new_path(p)
-    if not actual.is_relative_to(root) or str(actual).startswith(("\\\\", "//")):
-        raise ValueError("Path resolves outside C:\\Users\\jason.")
-    if "onedrive" in str(actual).lower() or _rejected_reparse(actual):
+    if not _within_root_lexical(p):
+        raise ValueError(f"Path resolves outside {ROOT}.")
+    actual, found, last_stat = _component_walk(p)
+    if "onedrive" in _norm(str(actual)).lower():
         raise ValueError("Path resolves into OneDrive or a redirected location.")
-    if exists is True or (exists is None and actual.exists()):
-        if folder and not actual.is_dir():
+    if found:
+        if exists is False:
+            raise ValueError(f"Output already exists; refusing to overwrite: {actual}")
+        if folder and not stat.S_ISDIR(last_stat.st_mode):
             raise ValueError(f"Not a folder: {actual}")
-        if not folder and not actual.is_file():
+        if not folder and not stat.S_ISREG(last_stat.st_mode):
             raise ValueError(f"Not a file: {actual}")
-    elif exists is False and actual.exists():
-        raise ValueError(f"Output already exists; refusing to overwrite: {actual}")
+    else:
+        if exists is True:
+            raise ValueError(f"Path does not exist: {actual}")
+        if last_stat is None or not stat.S_ISDIR(last_stat.st_mode):
+            raise ValueError(f"Parent is not a folder: {p.parent}")
     return actual
 
 
