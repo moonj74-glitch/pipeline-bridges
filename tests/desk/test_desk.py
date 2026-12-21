@@ -390,3 +390,64 @@ def test_changed_material_or_filed_reply_is_never_passed_on(root):
     r = d.check()
     assert 'was changed after the job started' in r['trouble'][0]
     assert not [p for p in (root / '07 Master Boxes/Master Hub/Inbox').iterdir() if 'Next' in p.name]
+
+
+def test_the_same_words_filed_for_two_reviewers(root):
+    d = open_desk(root)
+    drop(root, seats='Perplexity, Qwen')
+    d.check()
+    j = d.jobs()[0]
+    text = f'Job: {j.id}\nNo name given.\nEND OF REVIEW {j.id}'
+    tag = f'DESK-{j.code[:6].upper()} reply - '
+    (d.returns / (tag + 'Perplexity.txt')).write_text(text)
+    d.check()
+    assert d.job(j.id).state('Perplexity')[0] == 'returned'
+    (d.returns / (tag + 'Qwen.txt')).write_text(text)
+    d.check()
+    now = d.job(j.id)
+    assert now.state('Perplexity')[0] == now.state('Qwen')[0] == 'check' and 'probably misfiled' in now.state('Qwen')[1]
+    with pytest.raises(Refused, match='probably misfiled'):
+        d.verify(j.id, 'Qwen', 'Looks fine to me')
+    (d.returns / (tag + 'Qwen 2.txt')).write_text(reply(j.id, 'Qwen, 3.5 max', 'My own words'))
+    d.check()
+    assert len(d.job(j.id).replies('Qwen')) == 2
+
+
+def test_a_person_checks_a_reply_and_a_new_one_undoes_it(root):
+    d = open_desk(root)
+    drop(root, seats='GPT')
+    d.check()
+    j = d.jobs()[0]
+    with pytest.raises(Refused, match='not answered'):
+        d.verify(j.id, 'GPT', 'Read all of it')
+    (d.returns / '1.txt').write_text(reply(j.id, 'GPT, some-model-1'))
+    d.check()
+    assert d.job(j.id).state('GPT')[0] == 'returned', 'arriving is never the same as checked'
+    d.verify(j.id, 'GPT', 'Read all of it, right job')
+    d.check()
+    assert d.job(j.id).state('GPT')[0] == 'verified' and 'says GPT, some-model-1' in (j.folder / 'STATUS.md').read_text()
+    (d.returns / '2.txt').write_text(reply(j.id, 'GPT, some-model-2', 'Different'))
+    d.check()
+    assert d.job(j.id).state('GPT')[0] == 'returned'
+
+
+def test_frozen_commits_are_part_of_the_job(root):
+    d = open_desk(root)
+    a, b = 'moonj74-glitch/demo ' + 'a' * 40, 'moonj74-glitch/demo ' + 'b' * 40
+    drop(root, title='One', extra=f'Source: {a}')
+    drop(root, title='Short', extra='Source: moonj74-glitch/demo abc1234')
+    r = d.check()
+    assert len(r['new']) == 1 and 'full 40-letter commit' in r['trouble'][0]
+    assert a in (d.jobs()[0].folder / 'PROMPT.txt').read_text()
+    (d.drop / 'One/Prompt.txt').write_text((d.drop / 'One/Prompt.txt').read_text().replace(a, b))
+    assert len(d.check()['new']) == 1, 'a new commit is a new job'
+
+
+def test_nothing_in_a_drop_can_choose_a_path(root):
+    d = open_desk(root)
+    drop(root, title='x', extra='Job: ../../escape', prompt='hello')
+    drop(root, title='y', extra='Title: ../../../etc/passwd')
+    d.check()
+    inside = {p.resolve() for p in d.jobs_dir.rglob('*')}
+    assert all(p.is_relative_to(d.jobs_dir) for p in inside)
+    assert {p.name for p in root.iterdir()} == {'07 Master Boxes', 'Claude Box', '03 Handoffs', '01 Submissions', '09 Dispatch Desk'}

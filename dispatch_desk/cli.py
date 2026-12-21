@@ -11,7 +11,7 @@ def main(argv=None):
     c = p.add_subparsers(dest='do', required=True)
     c.add_parser('check', help='take in drops, send, collect replies, update the pages')
     c.add_parser('seats', help='each reviewer, how a job reaches them, and whether that has been proved')
-    for name, extra in {'claim': [], 'release': [], 'takeover': ['--from', '--why'], 'retry': ['--seat'], 'leave-out': ['--seat', '--why'], 'close': ['--guide']}.items():
+    for name, extra in {'claim': [], 'release': [], 'takeover': ['--from', '--why'], 'retry': ['--seat'], 'verify': ['--seat', '--note'], 'leave-out': ['--seat', '--why'], 'close': ['--guide']}.items():
         s = c.add_parser(name)
         s.add_argument('job')
         for e in extra:
@@ -40,6 +40,9 @@ def main(argv=None):
             print('It is yours. Run a check.')
         elif a.do == 'retry':
             print(desk.retry(a.job, a.seat))
+        elif a.do == 'verify':
+            desk.verify(a.job, a.seat, a.note)
+            print('Recorded as checked.')
         elif a.do == 'leave-out':
             desk.leave_out(a.job, a.seat, a.why)
             print('Left out.')

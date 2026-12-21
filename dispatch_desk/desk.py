@@ -31,7 +31,7 @@ SETTLE = 20  # seconds a file must sit still, so a half-synced file is not picke
 DEFAULT_LANE = 'Master Hub'
 OURS = 'Written by the Dispatch Desk. Changes made here are replaced at the next check.'
 LABEL = {'queued': 'Not sent yet', 'delivered': 'In their box, not picked up yet', 'picked up': 'Working on it', 'paste': 'Needs a paste',
-         'returned': 'Reply is in', 'partial': 'Reply looks cut off', 'check': 'Reply is in, please look', 'blocked': 'Cannot be sent', 'withdrawn': 'Left out'}
+         'returned': 'Reply is in', 'verified': 'Reply is in and checked', 'partial': 'Reply looks cut off', 'check': 'Reply is in, please look', 'blocked': 'Cannot be sent', 'withdrawn': 'Left out'}
 
 
 class Refused(ValueError):
@@ -188,6 +188,12 @@ class Job:
             note = best.get('why', '')
             if len(got) > 1:
                 note = (note + ' ' if note else '') + f'{len(got)} different versions were sent. All are kept.'
+            twins = sorted({e['seat'] for e in self.of('returned') if e['seat'] != seat and e['sha256'] in {r['sha256'] for r in got}})
+            if twins:
+                return 'check', f'The same words were also filed for {", ".join(twins)}. One of them is probably misfiled.'
+            ok = [v for v in self.of('verified', seat=seat) if v['sha256'] == got[-1]['sha256']]
+            if ok:  # a later, different reply puts it back to unchecked
+                return 'verified', (note + ' ' if note else '') + f'Checked by {ok[-1]["by"]}: {ok[-1]["note"]}'
             return {'whole': 'returned', 'cut off': 'partial'}.get(best['shape'], 'check'), note
         blocked = self.of('blocked', seat=seat)
         sent = self.of('delivered', seat=seat)
@@ -380,7 +386,9 @@ class Desk:
         missing = [x for x in d['files'] if safe_name(Path(x).stem, 100).casefold() + Path(x).suffix.lower() not in seen]
         if missing:
             raise Refused('Waiting for ' + ', '.join(missing) + '. The job starts when every file has arrived.')
-        code = packet.fingerprint(d['title'], d['prompt'], [m['sha256'] for m, _ in material])
+        if bad := [s for s in d['sources'] if not packet.SOURCE.fullmatch(s)]:
+            raise Refused(f'"{bad[0]}" is not a frozen source. Write owner/repository and the full 40-letter commit.')
+        code = packet.fingerprint(d['title'], d['prompt'], [m['sha256'] for m, _ in material], d['sources'])
         if code in have:
             return None  # the same job dropped again
         if d['job'] and codes_in(d['job']) != {code[:6].upper()}:
@@ -392,11 +400,11 @@ class Desk:
         day = d['date'] if len(d['date']) == 8 else datetime.now().strftime('%Y%m%d')
         job = f'JOB-{day}-{code[:6].upper()}'
         files_info = sorted((m for m, _ in material), key=lambda m: m['name'].casefold())
-        prompt = packet.compose(job, code, d['title'], d['prompt'], files_info)
+        prompt = packet.compose(job, code, d['title'], d['prompt'], files_info, d['sources'])
         # No times or names of who made it, so two machines making the same job write identical files.
         manifest = {'desk': 2, 'job': job, 'code': code, 'title': d['title'], 'lane': d['lane'] or DEFAULT_LANE, 'seats': chosen,
                     'outside': d['outside'], 'due_hours': d['due_hours'], 'files': files_info, 'packet_sha256': sha(prompt.encode()),
-                    'prompt_words': packet.words(d['prompt'])}
+                    'prompt_words': packet.words(d['prompt']), 'sources': d['sources']}
         folder = self.jobs_dir / f'{job} - {safe_name(d["title"], 40)}'
         for m, data in material:
             self.put(folder / 'Material' / m['name'], data)
@@ -488,7 +496,7 @@ class Desk:
     def collect(self, jobs):
         got = []
         by_code = {j.code[:6].upper(): j for j in jobs}
-        filed = {(j.id, e['sha256']) for j in jobs for e in j.of('returned')}
+        filed = {(j.id, e['seat'], e['sha256']) for j in jobs for e in j.of('returned')}
         packets = {j.m['packet_sha256'] for j in jobs}
         for place, users in self.places(jobs).items():
             mine = place == self.returns
@@ -513,18 +521,18 @@ class Desk:
                                             + ' It is still in 03 Returns.')
                         continue
                     j = by_code[next(iter(codes))]
-                    if (j.id, sha(data)) in filed:
-                        continue
                     seat, doubt = self.whose(f, text, users, j)
                     if seat is None:
                         self.trouble.append(f'{f.name}: {doubt} It was left where it is.')
+                        continue
+                    if (j.id, seat, sha(data)) in filed:
                         continue
                     if re.search(r'\breceipt\b', f.name, re.I):
                         if not j.of('picked up', seat=seat):
                             j.note('picked up', self.by, seat=seat, file=f.name)
                         continue
                     self.file_reply(j, seat, f, data, text, doubt)
-                    filed.add((j.id, sha(data)))
+                    filed.add((j.id, seat, sha(data)))
                     got.append(f'{j.id}: {seat}')
                 except OSError as e:
                     self.trouble.append(f'{f.name}: could not be read ({e.strerror or e}). It will be tried again.')
@@ -564,7 +572,8 @@ class Desk:
             n += 1
         asks = [q.strip(' *_') for q in re.findall(r'^[\W_]*QUESTION FOR JASON[\W_]*:[ *_]*(.+)$', text or '', re.I | re.M)]
         j.note('returned', self.by, seat=seat, sha256=sha(data), file=dest.relative_to(j.folder).as_posix(), found=f.name, shape=shape,
-               why=why, words=packet.words(text or ''), questions=asks, late=j.closed or now() > j.due)
+               why=why, words=packet.words(text or ''), questions=asks, late=j.closed or now() > j.due,
+               says=(m[1].strip(' *_')[:150] if (m := re.search(r'^[\W_]*Reviewer[\W_]*:(.+)$', text or '', re.I | re.M)) else ''))
 
     # ---------- people deciding things
 
@@ -602,7 +611,7 @@ class Desk:
         self.mine(j)
         if j.closed or s['name'] not in j.m['seats']:
             raise Refused('That job is closed.' if j.closed else f'{s["name"]} is not on this job.')
-        if j.state(s['name'])[0] == 'returned':
+        if j.state(s['name'])[0] in ('returned', 'verified'):
             raise Refused(f'{s["name"]} has already answered. Nothing was sent.')
         tries = len(j.of('retry', seat=s['name']))
         if tries >= 2:
@@ -614,6 +623,20 @@ class Desk:
         self.put(box / f'{j.id} - {safe_name(j.m["title"], 40)} - for {s["name"]} - reminder {tries + 1}.txt', (j.folder / 'PROMPT.txt').read_bytes())
         j.note('retry', self.by, seat=s['name'])
         return 'The same prompt is in their box again.'
+
+    def verify(self, name, seat, note):
+        """A person has read the newest reply and confirms it is really from that reviewer and covers the job."""
+        j, s = self.job(name), self.seat(seat)
+        self.mine(j)
+        got = j.replies(s['name'])
+        if not got:
+            raise Refused(f'{s["name"]} has not answered yet.')
+        if j.state(s['name'])[1].startswith('The same words'):
+            raise Refused(j.state(s['name'])[1])
+        if len(tidy(note)) < 8:
+            raise Refused('Say what you checked.')
+        j.note('verified', self.by, seat=s['name'], sha256=got[-1]['sha256'], note=tidy(note))
+        return j
 
     def leave_out(self, name, seat, why):
         j, s = self.job(name), self.seat(seat)
@@ -654,7 +677,7 @@ class Desk:
                 kept = j.folder / r['file']
                 same_bytes = kept.is_file() and sha(kept.read_bytes()) == r['sha256']
                 body = text_of(kept) if same_bytes else None
-                out += ['', f'## {s}' + (f', version {i + 1}' if i else ''), '', f'File: {r["file"]}', '',
+                out += ['', f'## {s}' + (f', version {i + 1}' if i else ''), '', f'File: {r["file"]}' + (f'. The reviewer says it is: {r["says"]}' if r.get('says') else ''), '',
                         fence(body) if body is not None else 'This file cannot be shown here. Open it from the folder.' if same_bytes
                         else f'This copy was changed or removed after it was filed, so it is not shown. The reply arrived as {r["found"]}.']
         write_page(j.folder / 'CONSOLIDATION.md', '\n'.join(out) + '\n')
@@ -719,7 +742,7 @@ class Desk:
         out += ['', '## Jobs', '']
         for j in order[:40]:
             asked = [s for s in j.m['seats'] if j.state(s)[0] != 'withdrawn']
-            n = sum(j.state(s)[0] in ('returned', 'check', 'partial') for s in asked)
+            n = sum(j.state(s)[0] in ('returned', 'verified', 'check', 'partial') for s in asked)
             out.append(f'- **{j.m["title"]}**: {j.stage().lower()}, {n} of {len(asked)} replies in. {j.id}')
         if not jobs:
             out.append('No jobs yet. Put a prompt in 01 Drop.')
@@ -744,13 +767,13 @@ class Desk:
             if state == 'delivered':
                 with contextlib.suppress(Refused, KeyError):
                     out.append(f'  {self.seat(s)["wakes"]}.')
-            out += [f'  {r["file"]} ({r["words"]} words{", after the deadline" if r["late"] else ""})' for r in j.replies(s)]
+            out += [f'  {r["file"]} ({r["words"]} words{", after the deadline" if r["late"] else ""}{", says " + r["says"] if r.get("says") else ""})' for r in j.replies(s)]
         if j.closed:
             old = j.of('closed')[0]['replies']
             extra = [s for s in j.m['seats'] for r in j.replies(s) if r['sha256'] not in old.get(s, [])]
             if extra:
                 out += ['', f'Arrived after the job closed and not in CONSOLIDATION.md: {", ".join(extra)}.']
-        out += ['', '## Files', ''] + ([f'- {f["name"]}, {f["size"]:,} bytes' for f in j.m['files']] or ['Prompt only.'])
+        out += ['', '## Files', ''] + ([f'- {f["name"]}, {f["size"]:,} bytes' for f in j.m['files']] or ['Prompt only.']) + [f'- Frozen code: {s}' for s in j.m.get('sources', [])]
         return '\n'.join([*out, '', OURS, ''])
 
     def seat_report(self):

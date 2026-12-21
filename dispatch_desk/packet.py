@@ -10,6 +10,7 @@ import unicodedata
 
 RULE = '--- PROMPT ---'
 HEADERS = {'title', 'date', 'lane', 'reviewers', 'outside reviewers', 'due', 'files', 'job'}
+SOURCE = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+ [0-9a-f]{40}(?: [0-9a-f]{64})?')
 SECRETS = re.compile(r'sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|AKIA[0-9A-Z]{16}'
                      r'|xox[abprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----')
 CODE = re.compile(r'JOB-\d{8}-([0-9A-F]{6})(?![0-9A-F])|DESK-([0-9A-F]{6})(?![0-9A-F])')
@@ -23,19 +24,22 @@ def tidy(text: str) -> str:
     return unicodedata.normalize('NFC', text.replace('\ufeff', '').replace('\r\n', '\n').replace('\r', '\n')).strip()
 
 
-def fingerprint(title: str, prompt: str, file_hashes) -> str:
+def fingerprint(title: str, prompt: str, file_hashes, sources=()) -> str:
     """The same title, prompt and files always give the same answer, on any machine."""
-    return sha('\n'.join(['desk1', tidy(title), tidy(prompt), *sorted(file_hashes)]).encode())
+    return sha('\n'.join(['desk1', tidy(title), tidy(prompt), *sorted(file_hashes), *(['sources', *sources] if sources else [])]).encode())
 
 
 def read_drop(text: str, name: str) -> dict:
     """A drop is either plain words, or a few 'Name: value' lines above a rule and the prompt below it."""
     text = tidy(text)
     head, rule, body = text.partition('\n' + RULE + '\n')
-    fields = {}
+    fields, sources = {}, []
     if rule:
         for line in head.splitlines():
             key, colon, value = line.partition(':')
+            if colon and key.strip().lower() == 'source':  # one frozen commit on each line
+                sources.append(' '.join(value.split()))
+                continue
             if colon and key.strip().lower() in HEADERS:
                 fields[key.strip().lower()] = value.strip()
     else:
@@ -44,7 +48,8 @@ def read_drop(text: str, name: str) -> dict:
     return {'title': tidy(fields.get('title') or name)[:120], 'prompt': tidy(body), 'lane': fields.get('lane', ''),
             'reviewers': names, 'outside': fields.get('outside reviewers', '').lower() in ('yes', 'y', 'ok'),
             'due_hours': hours(fields.get('due', '')), 'date': re.sub(r'\D', '', fields.get('date', ''))[:8],
-            'files': [x.strip() for x in fields.get('files', '').split('|') if x.strip()], 'job': fields.get('job', '')}
+            'files': [x.strip() for x in fields.get('files', '').split('|') if x.strip()], 'job': fields.get('job', ''),
+            'sources': list(dict.fromkeys(sources))}
 
 
 def hours(text: str) -> float:
@@ -58,9 +63,11 @@ def words(text: str) -> int:
     return len(text.split())
 
 
-def compose(job: str, code: str, title: str, prompt: str, files) -> str:
+def compose(job: str, code: str, title: str, prompt: str, files, sources=()) -> str:
     """files: list of {name, sha256, size}. The words are identical for every reviewer."""
     material = '\n'.join(f'- {f["name"]} ({f["size"]} bytes, check {f["sha256"][:12]})' for f in files) or '- None. The prompt is the whole job.'
+    if sources:
+        material += '\n\nFROZEN CODE. Review these exact commits, not whatever is newest:\n' + '\n'.join(f'- {s}' for s in sources)
     return f'''DISPATCH DESK JOB {job}
 Title: {title}
 Prompt check: {code[:12]} / {words(prompt)} words

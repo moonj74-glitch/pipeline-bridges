@@ -21,6 +21,7 @@ Python 3.11 or newer, nothing to install. `--by` is your own name.
 | `check` | Takes in drops, sends, collects replies, updates the pages. Repeat it freely. |
 | `seats` | Each reviewer, how a job reaches them, and the last time a reply truly came back. |
 | `retry JOB --seat GPT` | Sends the same prompt again. Refused once a whole reply is in, and after two retries. |
+| `verify JOB --seat GPT --note "..."` | Records that a person read the reply and it is really theirs. A later, different reply undoes this. |
 | `leave-out JOB --seat Qwen --why "..."` | Stops waiting for a reviewer. |
 | `close JOB --guide GPT` | Jason said DONE. Makes `CONSOLIDATION.md` at once from what is in, and lists who is missing. |
 | `decide --question --answer --source` | Records what Jason said, so nobody asks him again. |
@@ -34,7 +35,9 @@ A drop can start with these lines, all optional, then `--- PROMPT ---`, then the
     Outside reviewers: yes
     Due: 4 hours
 
-Without them it goes to GPT, Claude and Muse. Reviewers that need a paste are blocked until the drop says `Outside reviewers: yes`.
+For a code review, add one line for each frozen commit: `Source: owner/repository` and the full 40-letter commit. They become part of the job, so a new commit is a new job.
+
+Without these lines it goes to GPT, Claude and Muse. Reviewers that need a paste are blocked until the drop says `Outside reviewers: yes`.
 
 ## What it promises
 
@@ -42,6 +45,7 @@ Without them it goes to GPT, Claude and Muse. Reviewers that need a paste are bl
 - **No doubles.** A job is named from its title, prompt and files, so dropping it twice, or starting it on two computers, makes one job.
 - **Honest status.** "In their box" is not "working on it", and that is not "reply is in". A file in a box does not wake a chat.
 - **Safe after a crash.** Everything that happens is its own small file in the job's `log`, never edited. The next check finishes what was interrupted.
+- **A reply is not a verdict.** "Reply is in" means a complete file arrived. "Checked" means a coordinator read it. The model name is what the reviewer said, not proof.
 - **Replies word for word.** Copies go in the job folder. Cut-off, repeated, late, misdirected and unreadable replies are each marked and kept.
 
 ## What it cannot do
