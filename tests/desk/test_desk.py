@@ -471,7 +471,8 @@ def test_a_retry_obeys_every_rule_a_first_send_does(root):
     with pytest.raises(Refused, match='PROMPT.txt is missing or was changed'):
         d.retry(j.id, 'GPT')
     assert not d.job(j.id).of('retry') and len(list((root / '07 Master Boxes/Master Hub/Inbox').iterdir())) == 1
-    assert 'Altered' not in d.close(j.id, 'Muse').read_text()
+    with pytest.raises(Refused, match='PROMPT.txt'):
+        d.close(j.id, 'Muse')
 
 
 def test_the_same_prompt_for_other_reviewers_is_another_job(root):
@@ -486,3 +487,65 @@ def test_the_same_prompt_for_other_reviewers_is_another_job(root):
         assert len(d.check()['new']) == 1, change
     (f / 'Prompt.txt').write_text(text.replace('Date: 2026-12-20', 'Due: 2 days'))
     assert not d.check()['new'], 'only the deadline differs, so it is the same job'
+
+
+def test_an_edited_job_record_cannot_send_work_anywhere(root):
+    """GPT's review of 3c0d321: adding a reviewer to manifest.json sent them the prompt, and changing the prompt together
+    with its hash let the new words go out."""
+    d = open_desk(root)
+    drop(root, seats='GPT', extra='')
+    d.check()
+    j = d.jobs()[0]
+    f, good, prompt = j.folder / 'manifest.json', (j.folder / 'manifest.json').read_bytes(), (j.folder / 'PROMPT.txt').read_bytes()
+    boxes = lambda: sorted(p.name for b in BOXES for p in (root / b / 'Inbox').iterdir())
+    before = boxes()
+
+    def stopped(why):
+        r = d.check()
+        assert why in '\n'.join(r['trouble']) and boxes() == before
+        assert 'STOPPED' in (j.folder / 'STATUS.md').read_text()
+        for act in (lambda: d.retry(j.id, 'GPT'), lambda: d.close(j.id, 'Muse')):
+            with pytest.raises(Refused):
+                act()
+    m = json.loads(good)
+    f.write_text(json.dumps({**m, 'seats': ['GPT', 'Claude']}))
+    stopped('not the one this job started with')
+    f.write_text(json.dumps({**m, 'outside': True}))
+    stopped('not the one this job started with')
+    (j.folder / 'PROMPT.txt').write_text('Other words')
+    f.write_text(json.dumps({**m, 'packet_sha256': packet.sha(b'Other words')}))
+    stopped('not the one this job started with')
+    f.write_bytes(good)
+    stopped('PROMPT.txt')
+    (j.folder / 'PROMPT.txt').write_bytes(prompt)
+    f.unlink()
+    assert 'manifest.json is missing' in '\n'.join(d.check()['trouble'])
+    f.write_bytes(good)
+    (d.returns / 'a.txt').write_text(reply(j.id, 'GPT'))
+    assert d.check() == {'new': [], 'returned': [f'{j.id}: GPT'], 'trouble': []}, 'putting the original back is enough'
+
+
+def test_a_bad_job_does_not_stop_the_good_ones(root):
+    d = open_desk(root)
+    drop(root, seats='GPT')
+    d.check()
+    (d.jobs()[0].folder / 'manifest.json').write_text('{"job": "JOB-20261220-000000"}')
+    drop(root, title='Good', seats='GPT')
+    assert len(d.check()['new']) == 1
+
+
+def test_windows_line_endings(root):
+    """GPT's Windows run of 3c0d321: questions kept a stray character, and our own prompt came back as a reply."""
+    d = open_desk(root)
+    drop(root, seats='GPT')
+    d.check()
+    j = d.jobs()[0]
+    crlf = lambda t: t.replace('\n', '\r\n').encode()
+    (d.returns / 'echo.txt').write_bytes(crlf((j.folder / 'PROMPT.txt').read_text()))
+    raw = crlf(reply(j.id, 'GPT, model 5', 'QUESTION FOR JASON: Keep verse 2?'))
+    (d.returns / 'a.txt').write_bytes(raw)
+    r = d.check()
+    assert not r['trouble'] and len(r['returned']) == 1
+    got = d.job(j.id).replies('GPT')[0]
+    assert got['questions'] == ['Keep verse 2?'] and got['says'] == 'GPT, model 5' and got['shape'] == 'whole'
+    assert (j.folder / got['file']).read_bytes() == raw

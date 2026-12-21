@@ -101,7 +101,8 @@ def text_of(path: Path):
                 root = ElementTree.fromstring(z.read(info))
             w = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
             return '\n'.join(''.join(t.text or '' for t in p.iter(w + 't')) for p in root.iter(w + 'p'))
-        return path.read_bytes().decode('utf-8-sig')
+        # Windows line endings are only evened out for reading. The stored reply keeps its exact bytes.
+        return path.read_bytes().decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
     except (OSError, KeyError, ValueError, zipfile.BadZipFile, ElementTree.ParseError):
         return None
 
@@ -118,10 +119,30 @@ def codes_in(text):
 class Job:
     def __init__(self, folder: Path):
         self.folder = folder
-        self.m = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
+        raw = (folder / 'manifest.json').read_bytes()
+        self.m = json.loads(raw)
         self.id = self.m['job']
         self.code = self.m['code']
+        self.manifest = sha(raw)
         self.reload()
+
+    def broken(self):
+        """Why this job must not go on, or None. The first entry in the log fixed the job record's exact bytes, and
+        the job's name is worked out from everything in it, so neither can be edited to send work somewhere else."""
+        fixed = {e.get('manifest') for e in self.of('claimed') if e.get('manifest')}
+        if fixed != {self.manifest}:
+            return 'manifest.json is not the one this job started with. Put the original back, or drop the job again.'
+        if not self.folder.name.startswith(self.id + ' - ') or not self.id.endswith('-' + self.code[:6].upper()):
+            return 'the folder name and manifest.json do not match.'
+        p = self.folder / 'PROMPT.txt'
+        text = p.read_bytes() if p.is_file() else b''
+        if sha(text) != self.m['packet_sha256']:
+            return 'PROMPT.txt is missing or was changed after the job started. A new prompt is a new job.'
+        prompt = text.decode().split('\nTHE JOB\n', 1)[1].rsplit('\n\nHOW TO ANSWER\n', 1)[0]
+        if self.code != packet.fingerprint(self.m['title'], prompt, [f['sha256'] for f in self.m['files']], self.m['seats'],
+                                           self.m['outside'], self.m['lane'], self.m['sources']):
+            return 'the job record does not match its own prompt, reviewers and files.'
+        return None
 
     def reload(self):
         self.events, seen = [], set()
@@ -211,6 +232,8 @@ class Job:
     def stage(self, at=None):
         if self.closed:
             return 'CLOSED'
+        if self.broken():
+            return 'STOPPED'
         waiting = [s for s in self.m['seats'] if self.state(s)[0] in ('queued', 'delivered', 'picked up', 'paste')]
         if not waiting:
             return 'READY'
@@ -267,6 +290,9 @@ class Desk:
 
     def jobs(self):
         out = []
+        for d in sorted(self.jobs_dir.glob('JOB-*')) if self.jobs_dir.is_dir() else []:
+            if not (d / 'manifest.json').exists() and any((d / 'log').glob('*.json')):
+                self.trouble.append(f'{d.name}: manifest.json is missing, so this job is stopped. Restore it from Dropbox history.')
         for f in sorted(self.jobs_dir.glob('JOB-*/manifest.json')) if self.jobs_dir.is_dir() else []:
             try:
                 out.append(Job(f.parent))
@@ -414,7 +440,7 @@ class Desk:
         self.put(folder / 'manifest.json', json.dumps(manifest, indent=1, ensure_ascii=False).encode())
         (folder / 'log').mkdir(exist_ok=True)
         j = Job(folder)
-        j.note('claimed', self.by)
+        j.note('claimed', self.by, manifest=j.manifest)
         return j
 
     def put(self, path, data):
@@ -436,9 +462,8 @@ class Desk:
 
     def changed(self, j):
         """What no longer matches the job as it was frozen, or None. Checked before anything is handed to anyone."""
-        p = j.folder / 'PROMPT.txt'
-        if not p.is_file() or sha(p.read_bytes()) != j.m['packet_sha256']:
-            return 'PROMPT.txt is missing or was changed after the job started. A new prompt is a new job.'
+        if why := j.broken():
+            return why
         for f in j.m['files']:
             p = j.folder / 'Material' / f['name']
             if not p.is_file() or sha(p.read_bytes()) != f['sha256']:
@@ -502,9 +527,13 @@ class Desk:
 
     def collect(self, jobs):
         got = []
+        for j in jobs:
+            if not j.closed and (why := j.broken()):
+                self.trouble.append(f'{j.id}: {why} Its replies are left where they are.')
+        jobs = [j for j in jobs if j.closed or not j.broken()]
         by_code = {j.code[:6].upper(): j for j in jobs}
         filed = {(j.id, e['seat'], e['sha256']) for j in jobs for e in j.of('returned')}
-        packets = {j.m['packet_sha256'] for j in jobs}
+        packets = {tidy(text_of(j.folder / 'PROMPT.txt') or '') for j in jobs} - {''}
         for place, users in self.places(jobs).items():
             mine = place == self.returns
             for f in sorted(place.iterdir()):
@@ -521,7 +550,7 @@ class Desk:
                     if not mine and not codes_in(f.name.upper()) and not re.search(r'^[\W_]*Reviewer[\W_]*:', text or '', re.I | re.M):
                         continue  # a note that only mentions the job
                     data = f.read_bytes()
-                    if sha(data) in packets:
+                    if text and tidy(text) in packets:
                         continue  # our own prompt, not a reply
                     if len(codes) != 1 or next(iter(codes)) not in by_code:
                         self.trouble.append(f'{f.name}: ' + ('this names more than one job.' if len(codes) > 1 else 'no job matches this reply.')
@@ -641,6 +670,8 @@ class Desk:
         """A person has read the newest reply and confirms it is really from that reviewer and covers the job."""
         j, s = self.job(name), self.seat(seat)
         self.mine(j)
+        if why := j.broken():
+            raise Refused(why)
         got = j.replies(s['name'])
         if not got:
             raise Refused(f'{s["name"]} has not answered yet.')
@@ -664,6 +695,8 @@ class Desk:
             raise Refused('The Guide is GPT, Claude or Muse.')
         j = self.job(name)
         self.mine(j)
+        if not j.closed and (why := j.broken()):
+            raise Refused(why)
         with self.alone():
             self.collect([j])
             if not j.closed:
@@ -737,7 +770,7 @@ class Desk:
     def pages(self, jobs):
         for j in jobs:
             write_page(j.folder / 'STATUS.md', self.job_page(j))
-        rank = {'READY': 0, 'READY, SOME MISSING': 0, 'WAITING': 1, 'CLOSED': 2}
+        rank = {'STOPPED': 0, 'READY': 0, 'READY, SOME MISSING': 0, 'WAITING': 1, 'CLOSED': 2}
         order = sorted(jobs, key=lambda j: (rank[j.stage()], -j.started.timestamp()))
         asks = self.questions(jobs)
         out = ['# Dispatch Desk', '', f'Checked {local(stamp(now()))} by {self.by}.', '']
