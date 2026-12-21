@@ -47,10 +47,11 @@ Without these lines it goes to GPT, Claude and Muse. Reviewers that need a paste
 - **Safe after a crash.** Everything that happens is its own small file in the job's `log`, never edited. The next check finishes what was interrupted.
 - **A reply is not a verdict.** "Reply is in" means a complete file arrived. "Checked" means a coordinator read it. The model name is what the reviewer said, not proof.
 - **Replies word for word.** Copies go in the job folder. Cut-off, repeated, late, misdirected and unreadable replies are each marked and kept.
+- **A reply that names no job is not guessed at.** If one turns up in a folder only one reviewer uses, while the desk is waiting for that reviewer, DESK STATUS lists it under "Needs a coordinator" until it is sorted out. Nothing is moved, and its words are not shown. Put a copy in 03 Returns with the job's name in its file name to have it counted.
 
 ## What it cannot do
 
-It cannot wake GPT, Claude or Muse, paste into a website, or tell whether a reply is right. PDF and Paper replies are kept but not checked for completeness. If two computers' clocks are badly wrong, the wrong one may count as first owner; the job still is not doubled.
+It cannot wake GPT, Claude or Muse, paste into a website, or tell whether a reply is right. PDF and Paper replies are kept but not checked for completeness. A reply that names no job in an outbox several reviewers share (Programming, for example) is not noticed, because the desk could not say whose it is. If two computers' clocks are badly wrong, the wrong one may count as first owner; the job still is not doubled.
 
 ## Tests
 

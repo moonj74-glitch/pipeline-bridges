@@ -525,8 +525,35 @@ class Desk:
                 out.setdefault(j.folder / name, []).append(name)  # where version 1 told reviewers to file
         return {p: list(dict.fromkeys(n)) for p, n in out.items() if p.is_dir()}
 
+    def only_seat(self, place, jobs):
+        """The one reviewer who uses this folder, going by the whole seat list and not just who was asked, or None."""
+        for j in jobs:
+            if place.parent == j.folder:
+                return place.name
+        rel, who = place.relative_to(self.base).as_posix(), set()
+        for s in self.seats:
+            for o in s['outboxes']:
+                if re.fullmatch('[^/]+'.join(re.escape(x) for x in o.split('{lane}')), rel, re.I):
+                    who.add(s['name'])
+        return who.pop() if len(who) == 1 else None
+
+    def unnamed(self, f, text, seat, place, jobs):
+        """Is this a reply that names no job, in the folder of a reviewer whose reply is still wanted? It is only pointed
+        out, once however often the desk is checked: guessing the job could file one reviewer's words under the wrong one."""
+        if not seat or re.search(r'\breceipt\b', f.name, re.I):
+            return False
+        if text is None:  # a kind of file that cannot be read here; only its name can tell
+            tail = re.search(r'(?:reply|review)\s*-\s*(.+)$', f.stem, re.I)
+            if not tail or (seatlist.find(self.seats, tail[1]) or {}).get('name') != seat:
+                return False
+        elif not re.search(r'^[\W_]*(?:Reviewer[\W_]*:|END OF REVIEW\b)', text, re.I | re.M):
+            return False
+        written = datetime.fromtimestamp(f.stat().st_mtime, timezone.utc) + timedelta(seconds=2)  # file times are often rounded down
+        return any(seat in j.m['seats'] and not j.closed and j.started <= written and (place.parent == j.folder or not place.is_relative_to(self.jobs_dir))
+                   and j.state(seat)[0] in ('queued', 'delivered', 'picked up', 'paste', 'blocked', 'partial') for j in jobs)
+
     def collect(self, jobs):
-        got = []
+        got, stray = [], {}
         for j in jobs:
             if not j.closed and (why := j.broken()):
                 self.trouble.append(f'{j.id}: {why} Its replies are left where they are.')
@@ -536,6 +563,7 @@ class Desk:
         packets = {tidy(text_of(j.folder / 'PROMPT.txt') or '') for j in jobs} - {''}
         for place, users in self.places(jobs).items():
             mine = place == self.returns
+            seat_here = None if mine else self.only_seat(place, jobs)
             for f in sorted(place.iterdir()):
                 if f.name.startswith(('.', '~$')) or not f.is_file() or f.is_symlink():
                     continue
@@ -544,6 +572,9 @@ class Desk:
                         continue
                     text = text_of(f)
                     codes = codes_in(f.name.upper()) or codes_in((text or '')[:3000]) or codes_in((text or '')[-500:])
+                    if not codes and self.unnamed(f, text, seat_here, place, jobs):
+                        stray.setdefault(sha(f.read_bytes()), []).append(f.relative_to(self.base).as_posix())
+                        continue
                     codes &= set(by_code) if not mine else codes
                     if not codes and not mine:
                         continue
@@ -572,6 +603,10 @@ class Desk:
                     got.append(f'{j.id}: {seat}')
                 except OSError as e:
                     self.trouble.append(f'{f.name}: could not be read ({e.strerror or e}). It will be tried again.')
+        done = {digest for _, _, digest in filed}
+        self.trouble += [f'{" and ".join(names)}: this looks like a reply, but it does not say which job it answers, so it was not counted. '
+                         'It was left where it is. Check which job it is for, then put a copy with that job\'s name in the file name in 03 Returns.'
+                         for digest, names in stray.items() if digest not in done]
         return got
 
     def whose(self, f, text, users, j):

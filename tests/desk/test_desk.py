@@ -549,3 +549,95 @@ def test_windows_line_endings(root):
     got = d.job(j.id).replies('GPT')[0]
     assert got['questions'] == ['Keep verse 2?'] and got['says'] == 'GPT, model 5' and got['shape'] == 'whole'
     assert (j.folder / got['file']).read_bytes() == raw
+
+
+# ---------- a reply that names no job
+
+ANSWER = 'Reviewer: Claude, opus 5.5\n\nPRIVATE WORDS about the bridge.\n'
+
+
+def listed(r):
+    return [t for t in r['trouble'] if 'does not say which job' in t]
+
+
+@pytest.mark.parametrize('name, body', [('answer.txt', ANSWER), ('answer.md', 'Fine.\n**END OF REVIEW**\n'), ('Review - Claude.pdf', '%PDF not really')])
+def test_a_reply_that_names_no_job_is_pointed_out_and_never_filed(root, name, body):
+    d = open_desk(root)
+    drop(root)
+    drop(root, title='Second song')
+    d.check()
+    f = root / 'Claude Box/Outbox' / name
+    f.write_text(body)
+    before = [snap(j.folder) for j in d.jobs()]
+    r = d.check()
+    assert len(listed(r)) == 1 and listed(r)[0].startswith(f'Claude Box/Outbox/{name}: ') and not r['returned']
+    assert f.read_text() == body and all(j.state('Claude')[0] == 'delivered' for j in d.jobs())
+    assert [snap(j.folder) for j in d.jobs()] == before, 'the log, status and prompt of every job stay as they were'
+    everything = json.dumps(r) + ''.join(p.read_text() for p in d.folder.rglob('*') if p.is_file() and p.suffix in ('.md', '.json'))
+    assert 'PRIVATE WORDS' not in everything
+    assert not any(j.id in listed(r)[0] for j in d.jobs()), 'no guess at the job'
+    # Checking again, or a second copy of the same bytes, does not add another line.
+    (root / '01 Submissions/Claude' / name).write_text(body)
+    for _ in range(3):
+        r = d.check()
+        assert len(listed(r)) == 1
+        assert (d.folder / 'DESK STATUS.md').read_text().count('does not say which job') == 1
+    assert 'Claude Box/Outbox' in listed(r)[0] and '01 Submissions/Claude' in listed(r)[0]
+
+
+def test_a_named_copy_is_counted_and_ends_the_notice(root):
+    d = open_desk(root)
+    drop(root)
+    d.check()
+    (root / 'Claude Box/Outbox/answer.txt').write_text(ANSWER)
+    assert listed(d.check())
+    j = d.jobs()[0]
+    shutil.copy(root / 'Claude Box/Outbox/answer.txt', d.returns / f'{j.id} reply - Claude.txt')
+    r = d.check()
+    assert r['returned'] == [f'{j.id}: Claude'] and not listed(r)
+    assert not listed(d.check()) and d.jobs()[0].state('Claude')[0] == 'partial', 'it still has no ending line, and says so'
+
+
+def test_only_a_reply_that_is_wanted_from_the_one_who_uses_the_folder(root):
+    d = open_desk(root)
+    old = root / 'Claude Box/Outbox/old review.txt'
+    old.write_text(ANSWER)
+    os.utime(old, (1_700_000_000, 1_700_000_000))
+    drop(root, seats='GPT, Claude', extra='Lane: Programming')
+    d.check()
+    j = d.jobs()[0]
+    (root / 'Claude Box/Outbox/note.txt').write_text('I am reading it now.')
+    (root / 'Claude Box/Outbox/RECEIPT Claude.txt').write_text('Reviewer: Claude\nStarted.')
+    (root / 'Claude Box/Outbox/elsewhere.txt').write_text(reply('JOB-20261220-ABCDEF', 'Claude'))
+    (root / '03 Handoffs/Outbox/muse.txt').write_text('Reviewer: Muse\nNot asked.')
+    # Vibe and Claude Code also use this one, though only GPT was asked.
+    (root / '07 Master Boxes/Programming/Outbox/answer.txt').write_text('Reviewer: GPT\nShared box.')
+    assert not listed(d.check())
+    (d.returns / 'claude.txt').write_text(reply(j.id, 'Claude'))
+    d.check()
+    (root / 'Claude Box/Outbox/spare.txt').write_text(ANSWER)
+    assert not listed(d.check()), 'the whole reply is already in'
+
+
+def test_a_closed_job_waits_for_nobody(root):
+    d = open_desk(root)
+    drop(root)
+    d.check()
+    (root / 'Claude Box/Outbox/answer.txt').write_text(ANSWER)
+    assert listed(d.check())
+    d.close(d.jobs()[0].id, 'GPT')
+    assert not listed(d.check())
+
+
+def test_a_reply_in_a_jobs_own_reviewer_folder(root):
+    d = open_desk(root)
+    drop(root)
+    drop(root, title='Second song')
+    d.check()
+    one, two = d.jobs()
+    (one.folder / 'GPT').mkdir()
+    (one.folder / 'GPT/answer.txt').write_text('Reviewer: GPT\nNo job here.')
+    assert len(listed(d.check())) == 1
+    (d.returns / 'gpt.txt').write_text(reply(one.id, 'GPT'))
+    d.check()
+    assert not listed(d.check()), 'the other job still waiting for GPT has nothing to do with this folder'
