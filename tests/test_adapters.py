@@ -10,6 +10,7 @@ import pytest
 from pipeline_bridges.adapters import (
     Command,
     ProcessResult,
+    _payload_status,
     _shotlist_import,
     _validate_payload,
     ToolError,
@@ -467,6 +468,29 @@ def test_invalid_generated_shotlist_is_recorded_as_post_spend_failure(song, monk
     assert data["tools"]["shotlist-maker"]["status"] == "failed"
     failure = next(row for row in data["history"] if row["action"] == "run-failed")
     assert "Shot numbers must be unique" in failure["details"]["error"]
+
+
+def test_both_known_ways_draft_stills_writes_its_manifest_are_described_and_others_refused(song):
+    job = configure(song).load()
+    source = Path(job["tool_paths"]["draft_stills"]) / "draft_stills" / "cli.py"
+    old = source.read_text(encoding="utf-8")
+    behaviour = lambda: build_command("draft-stills", job, ToolOptions(), for_run=False).no_spend_evidence["overwrite_behavior"]  # noqa: E731
+    assert "rewrite is a labeled hazard" in behaviour()
+    source.write_text(old.replace('manifest_path.write_text("{}")', "_write_manifest(manifest_path, b'{}')"), encoding="utf-8")
+    assert "keeps the earlier manifest" in behaviour()
+    source.write_text(old.replace('manifest_path.write_text("{}")', "something_new(manifest_path)"), encoding="utf-8")
+    with pytest.raises(ValueError, match="not recognized"):
+        behaviour()
+
+
+@pytest.mark.parametrize("statuses, expected", [
+    (["written"], "ok"), (["partly_written"], "partial"), (["written", "not_started"], "partial"),
+    (["not_started"], "failed"), (["held", "not_started"], "failed"),
+])
+def test_every_shotlist_result_is_understood(statuses, expected):
+    command = Command(tool="shotlist", record_name="shotlist-maker", argv=[], cwd=Path("."),
+                      paid=True, estimate_usd=1.0, estimate_basis="synthetic", no_spend_evidence={})
+    assert _payload_status(command, {"songs": [{"status": s} for s in statuses]}, True) == expected
 
 
 def test_draft_run_payload_must_explicitly_report_run_mode():

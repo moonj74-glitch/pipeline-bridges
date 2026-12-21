@@ -268,6 +268,8 @@ def _run_stills(job: dict, current_shotlist: dict, payload: dict) -> tuple[dict,
             }
     allowed_names = {"run-manifest.json"} | {
         row["file"] for row in expected if row["shot"] in saved or row["shot"] in skipped
+    } | {  # what the provider sent for a failed shot when it was not a usable picture; never claimed as a still
+        row["file"] + ".unusable.tmp" for row in expected if row["shot"] in failed
     }
     for candidate in stills_dir.iterdir():
         if candidate.name not in allowed_names:

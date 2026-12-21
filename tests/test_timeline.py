@@ -184,6 +184,21 @@ def test_run_manifest_merges_candidate_hashes_and_confidence(timeline_song):
     assert timeline["unassigned_lines"] == []
 
 
+def test_what_a_failed_shot_sent_is_allowed_beside_the_stills_but_never_claimed(timeline_song):
+    attach_run(timeline_song, saved=[], failed=[{"shot": 1, "error": "not a picture"}])
+    extra = timeline_song["folder"] / "stills" / "001_1.png.unusable.tmp"
+    extra.write_bytes(b"not a picture")
+    still = plan_timeline(timeline_song["store"].load())["shots"][0]["stills"]
+    assert still["status"] == "failed__no_still_claimed" and still["file"] is None
+
+
+def test_an_unusable_leftover_for_a_saved_shot_is_still_refused(timeline_song):
+    attach_run(timeline_song)
+    (timeline_song["folder"] / "stills" / "001_1.png.unusable.tmp").write_bytes(b"?")
+    with pytest.raises(ValueError, match="Unexpected entry"):
+        plan_timeline(timeline_song["store"].load())
+
+
 def test_prompt_enumeration_order_and_hero_fields_are_preserved(timeline_song):
     def renumber(payload):
         shots = payload["shot_list"]["sections"][0]["shots"]

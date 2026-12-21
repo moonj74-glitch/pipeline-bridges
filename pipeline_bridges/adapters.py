@@ -205,15 +205,21 @@ def _evidence(tool: str, cwd: Path) -> dict:
     if tool == "draft-stills":
         evidence = _source_evidence(
             cwd, "draft_stills/cli.py",
-            ['p.add_argument("--run"', "if not a.run:", "png, usage = call_image_api(prompt, key, a.size, refs, a.model, a.quality)", "_exclusive_bytes(dest, png)", "manifest_path.write_text"],
+            ['p.add_argument("--run"', "if not a.run:", "png, usage = call_image_api(prompt, key, a.size, refs, a.model, a.quality)", "_exclusive_bytes(dest, png)"],
             ["if not a.run:", "png, usage = call_image_api(prompt"],
         )
         evidence["preview_contract"] = "--run omitted; verified source returns before the image API call"
-        evidence["overwrite_behavior"] = "BRIDGE_REQUIRES_NEW_FOLDER; current resume run-manifest rewrite is a labeled hazard"
-        evidence["overwrite_evidence"] = {
-            "status": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED",
-            "note": "Existing images are skipped, but manifest_path.write_text can rewrite run-manifest.json on resume; bridge refuses existing stills_dir for execution",
-        }
+        # Two known ways of writing run-manifest.json. Anything else is refused until someone has read it.
+        source = approved_path(cwd / "draft_stills/cli.py", exists=True).read_text(encoding="utf-8-sig")
+        if "_write_manifest(manifest_path, " in source and "manifest_path.write_text" not in source:
+            evidence["overwrite_behavior"] = "BRIDGE_REQUIRES_NEW_FOLDER; a resumed run keeps the earlier manifest as run-manifest-N.json"
+            note = "Existing images are skipped and an earlier run-manifest.json is renamed, not rewritten; bridge refuses existing stills_dir for execution"
+        elif "manifest_path.write_text" in source:
+            evidence["overwrite_behavior"] = "BRIDGE_REQUIRES_NEW_FOLDER; current resume run-manifest rewrite is a labeled hazard"
+            note = "Existing images are skipped, but manifest_path.write_text can rewrite run-manifest.json on resume; bridge refuses existing stills_dir for execution"
+        else:
+            raise ValueError(f"No-spend source verification failed for {cwd / 'draft_stills/cli.py'}: how run-manifest.json is written is not recognized")
+        evidence["overwrite_evidence"] = {"status": "VERIFIED_FROM_SOURCE__RUNTIME_NOT_RETESTED", "note": note}
         return evidence
     if tool == "shotlist":
         evidence = _source_evidence(
@@ -418,6 +424,7 @@ def _marked_payload(payload: dict) -> dict:
         "cost_usd": "reported_cost_usd_unverified",
         "month_usd": "reported_month_usd_unverified",
         "month_spent_usd": "reported_month_spent_usd_unverified",
+        "shared_month_counted_usd": "reported_shared_month_counted_usd_unverified",
     }
 
     def mark(value):
@@ -499,8 +506,8 @@ def _payload_status(command: Command, payload: dict, for_run: bool) -> str:
     if command.tool == "shotlist" and for_run:
         songs = payload.get("songs", [])
         statuses = [song.get("status") for song in songs if isinstance(song, dict)]
-        if any(status in ("failed", "held") for status in statuses):
-            return "partial" if "written" in statuses else "failed"
+        if any(status in ("failed", "held", "partly_written", "not_started") for status in statuses):
+            return "partial" if "written" in statuses or "partly_written" in statuses else "failed"
     return "ok"
 
 
