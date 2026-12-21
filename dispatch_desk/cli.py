@@ -20,6 +20,9 @@ def main(argv=None):
     for e in ('--question', '--answer', '--source'):
         d.add_argument(e, required=True)
     a = p.parse_args(argv)
+    for out in (sys.stdout, sys.stderr):
+        if hasattr(out, 'reconfigure'):
+            out.reconfigure(errors='replace')  # a song title with an accent must not stop an older Windows console
     try:
         desk = Desk(a.desk, a.by)
         if a.do == 'check':

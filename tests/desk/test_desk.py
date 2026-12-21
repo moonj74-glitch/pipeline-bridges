@@ -370,3 +370,23 @@ def test_folder_links_and_escapes(root):
 def test_same_words_same_job():
     assert packet.fingerprint('A', 'x\r\ny ', ['2', '1']) == packet.fingerprint(' A', 'x\ny', ['1', '2'])
     assert packet.fingerprint('A', 'x', []) != packet.fingerprint('A', 'y', [])
+
+
+def test_changed_material_or_filed_reply_is_never_passed_on(root):
+    d = open_desk(root)
+    drop(root, seats='GPT, Claude', files={'song.pdf': b'as dropped'})
+    d.check()
+    j = d.jobs()[0]
+    (d.returns / 'a.txt').write_text(reply(j.id, 'GPT', 'The true words'))
+    d.check()
+    (j.folder / d.job(j.id).replies('GPT')[0]['file']).write_text(reply(j.id, 'GPT', 'Not what GPT said'))
+    page = d.close(j.id, 'Muse').read_text()
+    assert 'Not what GPT said' not in page and 'changed or removed after it was filed' in page
+    drop(root, title='Next', seats='GPT', files={'song.pdf': b'as dropped'})
+    d.check()
+    two = next(x for x in d.jobs() if x.m['title'] == 'Next')
+    (two.folder / 'Material/song.pdf').write_bytes(b'swapped')
+    next(p for p in (root / '07 Master Boxes/Master Hub/Inbox').iterdir() if 'Next' in p.name).unlink()
+    r = d.check()
+    assert 'was changed after the job started' in r['trouble'][0]
+    assert not [p for p in (root / '07 Master Boxes/Master Hub/Inbox').iterdir() if 'Next' in p.name]

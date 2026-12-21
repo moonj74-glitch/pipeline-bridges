@@ -430,6 +430,11 @@ class Desk:
         if sha(prompt) != j.m['packet_sha256']:
             self.trouble.append(f'{j.id}: PROMPT.txt was changed after the job started, so nothing more was sent. A new prompt is a new job.')
             return
+        for f in j.m['files']:
+            p = j.folder / 'Material' / f['name']
+            if not p.is_file() or sha(p.read_bytes()) != f['sha256']:
+                self.trouble.append(f'{j.id}: {f["name"]} in Material is missing or was changed after the job started, so nothing more was sent.')
+                return
         for name in j.m['seats']:
             state = j.state(name)[0]
             try:
@@ -647,9 +652,12 @@ class Desk:
         out += ['', '## The prompt', '', fence((j.folder / 'PROMPT.txt').read_text(encoding='utf-8'))]
         for s in j.m['seats']:
             for i, r in enumerate([r for r in j.replies(s) if r['sha256'] in inside.get(s, [])]):
-                body = text_of(j.folder / r['file'])
+                kept = j.folder / r['file']
+                same_bytes = kept.is_file() and sha(kept.read_bytes()) == r['sha256']
+                body = text_of(kept) if same_bytes else None
                 out += ['', f'## {s}' + (f', version {i + 1}' if i else ''), '', f'File: {r["file"]}', '',
-                        fence(body) if body is not None else 'This file cannot be shown here. Open it from the folder.']
+                        fence(body) if body is not None else 'This file cannot be shown here. Open it from the folder.' if same_bytes
+                        else f'This copy was changed or removed after it was filed, so it is not shown. The reply arrived as {r["found"]}.']
         write_page(j.folder / 'CONSOLIDATION.md', '\n'.join(out) + '\n')
 
     # ---------- decisions
