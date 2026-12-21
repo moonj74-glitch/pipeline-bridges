@@ -482,7 +482,6 @@ class Desk:
                     for o in self.seat(name)['outboxes']:
                         out.setdefault(self.path(o, j.m['lane']), []).append(name)
             for name in j.m['seats']:
-                out.setdefault(j.folder / 'Replies' / name, []).append(name)
                 out.setdefault(j.folder / name, []).append(name)  # where version 1 told reviewers to file
         return {p: list(dict.fromkeys(n)) for p, n in out.items() if p.is_dir()}
 
