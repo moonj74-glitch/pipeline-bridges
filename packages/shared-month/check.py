@@ -54,13 +54,18 @@ def installed() -> list[str]:
 
 
 def race(folder: Path) -> list[str]:
-    with tempfile.TemporaryDirectory() as home:
-        env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
-        run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_shared_month.py"],
-                             cwd=folder / "draft-stills", env={**env, "CLAUDE_CREDIT_TOOLS_HOME": home}, capture_output=True, text=True, timeout=300)
-    last = (run.stdout.strip().splitlines() or ["no output"])[-1]
-    print(last)
-    return [] if run.returncode == 0 and "skipped" not in last else [f"the joint test did not pass: {last}"]
+    wrong = []
+    for name, tests in (("draft-stills", "tests/test_shared_month.py"), ("shotlist-maker", "tests/test_ledger_refusal.py"),
+                        ("sync-pitch-kit", "tests/test_ledger_refusal.py")):
+        with tempfile.TemporaryDirectory() as home:
+            env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
+            run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", tests], cwd=folder / name,
+                                 env={**env, "CLAUDE_CREDIT_TOOLS_HOME": home}, capture_output=True, text=True, timeout=300)
+        last = (run.stdout.strip().splitlines() or ["no output"])[-1]
+        print(f"{name}: {last}")
+        if run.returncode or "skipped" in last:
+            wrong.append(f"{name}: the joint test did not pass: {last}")
+    return wrong
 
 
 def main(args) -> int:

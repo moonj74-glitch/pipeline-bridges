@@ -57,6 +57,16 @@ def test_the_bridge_accepts_the_real_source_and_its_preview(real, tmp_path, tool
         assert state["details"]["max_usd_total"] > 0
 
 
+def test_a_shotlist_preview_with_a_damaged_log_is_accepted_and_says_the_month_is_unknown(real, tmp_path):
+    ledger = tmp_path / "ledger" / "usage.jsonl"
+    ledger.parent.mkdir()
+    ledger.write_text('{"cut\n', encoding="utf-8")
+    execute_tool("shotlist", real["job"], ToolOptions(preview=True), runner=SubprocessRunner())
+    details = JobStore(real["job"]).load()["tools"]["shotlist-maker"]["details"]
+    assert details["reported_month_usd_unverified"] is None and "can't be read" in details["month_error"]
+    assert ledger.read_text(encoding="utf-8") == '{"cut\n'
+
+
 def test_a_picture_that_was_not_usable_leaves_a_folder_the_timeline_can_read(real, tmp_path, monkeypatch):
     source = (TOOLS / "draft-stills/draft_stills/cli.py").read_text(encoding="utf-8")
     key = source.split('KEY_ENV = "')[1].split('"')[0]

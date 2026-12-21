@@ -43,6 +43,14 @@ def test_two_out_of_three_is_not_ready(check, tmp_path, capsys):
     assert "draft-stills: its program files are not the tested ones" in capsys.readouterr().out
 
 
+def test_the_first_version_is_kept_as_it_was():
+    first = json.loads((HERE / "history" / "versions-1.json").read_text(encoding="utf-8"))["programs"]
+    assert [p["commit"][:7] for p in first.values()] == ["b42be5e", "6dc1f78", "d21556e"]
+    now = json.loads((HERE / "versions.json").read_text(encoding="utf-8"))
+    assert now["version"] == 2 and now["earlier"] == ["history/versions-1.json"]
+    assert now["programs"]["draft-stills"] == first["draft-stills"]
+
+
 def test_the_plan_and_the_version_list_name_the_same_commits():
     versions, plan = json.loads((HERE / "versions.json").read_text(encoding="utf-8")), (HERE / "README.md").read_text(encoding="utf-8")
     assert set(versions["programs"]) == {"shotlist-maker", "sync-pitch-kit", "draft-stills"}

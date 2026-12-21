@@ -1,20 +1,24 @@
 {
   "package": "shared-month",
+  "version": 2,
   "status": "CANDIDATE. Not approved for installing. Paid Draft Stills runs stay on hold.",
+  "earlier": [
+    "history/versions-1.json"
+  ],
   "programs": {
     "shotlist-maker": {
-      "branch": "claude/prg-r5-music-shotlist",
-      "commit": "b42be5ea5c3878f7549afebe40878d4c33ee5414",
+      "branch": "claude/prg-r5-shotlist-ledger-refusal",
+      "commit": "9521e1c9e1d642e8a061e427f7dda896b0a61a62",
       "goes_back_to": "97d25b13d203534bcd79be3bdbc26ed683013f96",
       "package": "shotlist_maker",
-      "python_sha256": "389301c97789a110a61224f03854c93a3a4f6b66d8ebd87c2883199a3d16960a"
+      "python_sha256": "f700019fe14df095fbae662dc3b1f58144ebab841601813c3d368df288845298"
     },
     "sync-pitch-kit": {
-      "branch": "claude/prg-r5-music-pitchkit",
-      "commit": "6dc1f787c554568ad8691072a2733415a348269c",
+      "branch": "claude/prg-r5-pitchkit-ledger-refusal",
+      "commit": "c3b6ce3e736f37a966dc2b32fe1c889df80ed891",
       "goes_back_to": "66b62cfd6e213438c89f6faf2e3bd1ca048296d2",
       "package": "pitchkit",
-      "python_sha256": "ade014038d092bccd2ff84821cc049ebf53b06aa3bedca7092ab0b9224c650a3"
+      "python_sha256": "12382b22b83ad83cf0ad4920d8db653778b05f1505af7fe2f4579d2f5c3c9a72"
     },
     "draft-stills": {
       "branch": "claude/prg-r5-music-draftstills",
