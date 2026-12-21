@@ -4,6 +4,8 @@ Signed: **Vibe Computer Code**, the coding seat on Jason Moon's PC.
 
 One-shot, local bridge code for Jason Moon's 2026-12-18 item 4. This package does not start a watcher, timer, background worker, production job, paid API call, or render by itself. `offline-music-animator-v2` is read-only and is not modified.
 
+Sending one prompt to several AI reviewers and collecting the replies is separate: see [Dispatch Desk](dispatch_desk/README.md).
+
 ## Item 4(a): per-song `job.json`
 
 The manifest is explicitly marked `"manifest_type": "aaa-song-pipeline"` so it cannot be confused with local-tape-transcriber's different `job.json`. It records approved input paths and hashes, normalized shots and their state, per-character face references and manually confirmed mouth settings, timing review, tool paths, outputs, and append-only history. Manifest writes are locked and atomic; tool execution is serialized per job, starts with a `running` record, and completes only against the same revision. A crash or concurrent edit leaves a manual-recovery state rather than a silent success. Credential-like keys and common secret value patterns are refused.

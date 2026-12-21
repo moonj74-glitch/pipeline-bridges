@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src data:; manifest-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Dispatch Desk</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#f3f1ea;--card:#fff;--ink:#1f2a30;--soft:#55646c;--line:#8a969b;--go:#1d5b73;--goink:#fff;--good:#1c6a44;--warn:#8a3b12}
+@media (prefers-color-scheme:dark){:root{--bg:#12191d;--card:#1b2529;--ink:#e8eef0;--soft:#a9b8be;--line:#74858c;--go:#8fd0e8;--goink:#0d1a20;--good:#8fdcb2;--warn:#ffb894}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:640px;margin:0 auto;padding:24px max(16px,env(safe-area-inset-left)) 72px}
+h1{font-size:30px;line-height:1.15;margin:0 0 4px;letter-spacing:-.5px}h2{font-size:22px;margin:32px 0 8px}h3{font-size:18px;margin:0}
+p{margin:6px 0}.soft{color:var(--soft);font-size:15px}
+section.card,li.card{background:var(--card);border-radius:14px;padding:16px;margin:12px 0;list-style:none;overflow-wrap:anywhere}
+ul{margin:0;padding:0}label,legend{font-weight:600;display:block;margin:14px 0 4px;padding:0}fieldset{border:0;margin:0 0 16px;padding:0;min-width:0}
+input[type=text],textarea,select{width:100%;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:10px;padding:11px 12px;min-height:48px}
+textarea{min-height:150px;resize:vertical}input[type=file]{font:inherit;width:100%;padding:10px 0;min-height:48px;color:inherit}
+.pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.tick{display:flex;align-items:center;gap:8px;font-weight:400;margin:0;border:1px solid var(--line);border-radius:10px;padding:8px;min-height:48px}
+.tick input{width:22px;height:22px;flex:none;accent-color:var(--go)}
+button,a.btn{font:inherit;font-weight:600;border-radius:10px;border:1px solid var(--go);min-height:48px;padding:10px 16px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;background:transparent;color:var(--go)}
+button.main{background:var(--go);color:var(--goink);width:100%;margin-top:16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.row>*{flex:1 1 130px}
+summary{padding:12px 0;min-height:48px;cursor:pointer}:focus-visible{outline:3px solid #d07a00;outline-offset:2px}
+#say{position:sticky;top:0;z-index:2;background:var(--ink);color:var(--bg);border-radius:10px;padding:12px 14px;margin:0 0 12px}#say:empty{display:none}
+.good{color:var(--good);font-weight:600}.warn{color:var(--warn);font-weight:600}
+progress{width:100%;height:10px;accent-color:var(--good)}
+</style>
+</head>
+<body>
+<main>
+<div id="say" role="status" aria-live="polite"></div>
+<h1>Dispatch Desk</h1>
+<p class="soft">One prompt out, every reply back. This page keeps things on this phone until you share them.</p>
+<div id="jobs"></div>
+<h2 id="newHead">New job</h2>
+<section class="card" aria-labelledby="newHead">
+  <label for="title">Short title</label>
+  <input id="title" type="text" maxlength="120" autocomplete="off">
+  <label for="prompt">What should they do?</label>
+  <textarea id="prompt"></textarea>
+  <label for="files">Files to review (if any)</label>
+  <input id="files" type="file" multiple>
+  <div id="fileList" class="soft"></div>
+  <fieldset><legend>In your Dropbox boxes</legend><div class="pick" id="boxSeats"></div></fieldset>
+  <fieldset><legend>Need a paste from you</legend><div class="pick" id="pasteSeats"></div></fieldset>
+  <label for="lane">Master box</label>
+  <select id="lane"><option>Master Hub</option><option>Programming</option></select>
+  <label for="due">Replies wanted within</label>
+  <select id="due"><option value="1">1 hour</option><option value="4" selected>4 hours</option><option value="24">1 day</option><option value="72">3 days</option></select>
+  <button class="main" id="make">Make the job</button>
+</section>
+<p class="soft">Do not put passwords, private family matters or unreleased material in a job for outside reviewers.</p>
+</main>
+<script src="desk.js"></script>
+</body>
+</html>
