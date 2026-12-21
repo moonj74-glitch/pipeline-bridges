@@ -15,9 +15,10 @@ test = ["pytest>=8"]
 
 [project.scripts]
 pipeline-bridges = "pipeline_bridges.cli:main"
+dispatch-desk = "dispatch_desk.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["pipeline_bridges*"]
+include = ["pipeline_bridges*", "dispatch_desk*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
