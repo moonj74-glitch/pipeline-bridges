@@ -34,3 +34,12 @@ def test_page_and_desk_agree(title, prompt, names):
     d = packet.read_drop(out['drop'], 'file')
     assert (d['title'], d['prompt'], d['reviewers'], d['outside'], d['due_hours'], d['lane'], d['job']) == (t, p, ['GPT', 'Qwen'], True, 4, 'Programming', job)
     assert out['names'] == [safe_name(Path(n).stem, 100) + Path(n).suffix.lower() for n in raw]
+
+
+def test_page_offers_exactly_the_desks_seats():
+    # A reviewer ticked on the phone must be one the desk knows, and every desk seat can be picked on the phone.
+    import re
+    from dispatch_desk import seats as seatlist
+    block = PAGE.read_text(encoding='utf-8').split('const SEATS = [', 1)[1].split('];', 1)[0]
+    on_page = re.findall(r"name: '([^']+)'", block)
+    assert sorted(on_page) == sorted(s['name'] for s in seatlist.DEFAULT)

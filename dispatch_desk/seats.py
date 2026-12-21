@@ -15,13 +15,22 @@ DEFAULT = [
          outboxes=[LANES + '/{lane}/Outbox', '01 Submissions/GPT'], wakes='When its own schedule or Jason starts it'),
     dict(name='Claude', also=['claude chat', 'claude cloud', 'claude cloud seat', 'anthropic'], route=BOX, inbox='Claude Box/Inbox',
          outboxes=['Claude Box/Outbox', '01 Submissions/Claude'], wakes='When Jason opens it. A file alone does not wake it'),
+    # Jason, 2026-12-21: every seat is its own reviewer. Claude Duet takes prompts from Claude's inbox but is never counted
+    # as Claude. It files in 01 Submissions/Claude, which Claude also uses, so a Claude Duet reply there must name its job.
+    dict(name='Claude Duet', also=[], route=BOX, inbox='Claude Box/Inbox',
+         outboxes=['01 Submissions/Claude'], wakes='When Jason or its own Drive check starts it'),
     dict(name='Muse', also=['muse wonder'], route=BOX, inbox='03 Handoffs/Inbox',
          outboxes=['03 Handoffs/Outbox', '01 Submissions/Muse'], wakes='On its own timer, by its own report'),
     dict(name='Claude Code', also=['claude code pc', 'pc claude code'], route=BOX, inbox=LANES + '/Programming/Inbox',
          outboxes=[LANES + '/Programming/Outbox'], wakes='When Jason opens it on the PC'),
-    dict(name='Vibe Code', also=['vibe computer code', 'vibe', 'glm', 'vibe glm'], route=BOX, inbox=LANES + '/Programming/Inbox',
+    # Jason, 2026-12-21: the Vibe seats are never merged. Vibe Code is the mistral-large-4-0 seat; Vibe Computer Code is the
+    # desktop seat with its own folder; Vibe Chat is the GLM chat. A bare "Vibe" or "Mistral Vibe" could be any of them, so it
+    # names nobody and the reply waits for a coordinator instead of being credited to the wrong seat.
+    dict(name='Vibe Code', also=['vibe code mistral', 'mistral large'], route=BOX, inbox=LANES + '/Programming/Inbox',
          outboxes=[LANES + '/Programming/Outbox', '01 Submissions/Vibe'], wakes='When Jason opens it on the PC'),
-    dict(name='Vibe Chat', also=['mistral vibe', 'mistral'], route=PASTE, url='', outboxes=[]),
+    dict(name='Vibe Computer Code', also=[], route=BOX, inbox='01 Submissions/Vibe/Vibe Computer Code',
+         outboxes=['01 Submissions/Vibe/Vibe Computer Code', '01 Submissions/Claude'], wakes='On its own 30-minute check, by its own report'),
+    dict(name='Vibe Chat', also=['vibe work', 'glm', 'vibe glm'], route=PASTE, url='', outboxes=[]),
     dict(name='Perplexity', also=['sonar'], route=PASTE, url='https://www.perplexity.ai/', outboxes=['01 Submissions/Perplexity']),
     dict(name='Z.ai', also=['zai', 'z ai'], route=PASTE, url='https://chat.z.ai/', outboxes=['01 Submissions/Z.ai']),
     dict(name='Meta AI', also=['meta', 'llama'], route=PASTE, url='https://www.meta.ai/', outboxes=['01 Submissions/Meta AI']),

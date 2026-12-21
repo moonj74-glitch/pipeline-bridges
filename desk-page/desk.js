@@ -4,7 +4,7 @@
 const RULE = '--- PROMPT ---';
 const SEATS = [
   { name: 'GPT', box: true, on: true }, { name: 'Claude', box: true, on: true }, { name: 'Muse', box: true, on: true },
-  { name: 'Claude Code', box: true }, { name: 'Vibe Code', box: true },
+  { name: 'Claude Duet', box: true }, { name: 'Claude Code', box: true }, { name: 'Vibe Code', box: true }, { name: 'Vibe Computer Code', box: true },
   { name: 'Vibe Chat', url: '' }, { name: 'Perplexity', url: 'https://www.perplexity.ai/' }, { name: 'Z.ai', url: 'https://chat.z.ai/' },
   { name: 'Meta AI', url: 'https://www.meta.ai/' }, { name: 'Qwen', url: 'https://chat.qwen.ai/' }];
 const SECRET = /sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;

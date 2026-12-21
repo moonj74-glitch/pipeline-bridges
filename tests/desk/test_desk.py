@@ -577,12 +577,37 @@ def test_a_reply_that_names_no_job_is_pointed_out_and_never_filed(root, name, bo
     assert 'PRIVATE WORDS' not in everything
     assert not any(j.id in listed(r)[0] for j in d.jobs()), 'no guess at the job'
     # Checking again, or a second copy of the same bytes, does not add another line.
-    (root / '01 Submissions/Claude' / name).write_text(body)
+    (root / 'Claude Box/Outbox' / ('copy ' + name)).write_text(body)
     for _ in range(3):
         r = d.check()
         assert len(listed(r)) == 1
         assert (d.folder / 'DESK STATUS.md').read_text().count('does not say which job') == 1
-    assert 'Claude Box/Outbox' in listed(r)[0] and '01 Submissions/Claude' in listed(r)[0]
+    assert f'Claude Box/Outbox/{name}' in listed(r)[0] and f'Claude Box/Outbox/copy {name}' in listed(r)[0]
+
+
+def test_every_seat_is_its_own_reviewer():
+    # Jason, 2026-12-21: Vibe Computer Code, Vibe Code (mistral-large-4-0) and Vibe Chat are never merged,
+    # and Claude Duet is never counted as Claude. A name that could be several seats names nobody.
+    from dispatch_desk import seats as seatlist
+    s = seatlist.DEFAULT
+    who = lambda text: (seatlist.find(s, text) or {}).get('name')
+    assert who('Vibe Computer Code') == 'Vibe Computer Code'
+    assert who('Vibe Code (mistral-large-4-0)') == 'Vibe Code'
+    assert who('Vibe Chat (GLM 5.3)') == 'Vibe Chat'
+    assert who('Claude Duet (claude-opus-5-5)') == 'Claude Duet'
+    assert who('Claude, opus 5.5') == 'Claude'
+    assert who('Claude Code, cloud seat') == 'Claude Code'
+    for unclear in ('Vibe', 'Mistral Vibe', 'Mistral'):
+        assert who(unclear) is None, unclear
+
+
+def test_a_reply_without_a_job_in_a_shared_folder_is_not_guessed(root):
+    d = open_desk(root)
+    drop(root)
+    d.check()
+    (root / '01 Submissions/Claude/answer.txt').write_text(ANSWER)
+    r = d.check()
+    assert not r['returned'] and all(j.state('Claude')[0] == 'delivered' for j in d.jobs())
 
 
 def test_a_named_copy_is_counted_and_ends_the_notice(root):
