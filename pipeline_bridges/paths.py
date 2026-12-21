@@ -98,7 +98,9 @@ def approved_path(raw: str | os.PathLike[str], *, exists: bool | None, folder: b
             raise ValueError(f"Not a file: {actual}")
     else:
         if exists is True:
-            raise ValueError(f"Path does not exist: {actual}")
+            # compatibility contract (timeline.py:245 and earlier resolve(strict=True)):
+            # a genuinely absent existing-path lookup raises FileNotFoundError
+            raise FileNotFoundError(f"Path does not exist: {actual}")
         if last_stat is None or not stat.S_ISDIR(last_stat.st_mode):
             raise ValueError(f"Parent is not a folder: {p.parent}")
     return actual

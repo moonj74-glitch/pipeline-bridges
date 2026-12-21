@@ -157,6 +157,20 @@ def test_linked_ancestor_blocks_descendant_lstat():
     assert "c:\\users\\jason\\link\\secret.txt" not in calls
 
 
+def test_unsafe_rejections_stay_valueerror_even_for_existing_lookups():
+    # the FileNotFoundError contract covers only genuine absence; unsafe paths
+    # must remain ValueError and never be caught by the missing-file context
+    entries = dict(_ROOT_ENTRIES)
+    entries["c:\\users\\jason\\link"] = _link()
+    with _fake_windows_fs(entries, []):
+        with pytest.raises(ValueError, match="Redirected|symlinks|reparse"):
+            approved_path(r"C:\Users\jason\link\secret.txt", exists=True)
+        with pytest.raises(ValueError, match="outside"):
+            approved_path(r"C:\Users\Public\evil.wav", exists=True)
+        with pytest.raises(ValueError, match="OneDrive"):
+            approved_path(r"C:\Users\jason\onedrive2\f.wav", exists=True)
+
+
 def test_reparse_ancestor_refused_before_descendant_lstat():
     calls: list = []
     entries = dict(_ROOT_ENTRIES)
@@ -188,7 +202,7 @@ def test_valid_existing_file_and_missing_tail():
             approved_path(r"C:\Users\jason\docs\song.wav", exists=False)
         new = approved_path(r"C:\Users\jason\docs\new.json", exists=False)
         assert paths._norm(str(new)) == "c:\\users\\jason\\docs\\new.json"
-        with pytest.raises(ValueError, match="does not exist"):
+        with pytest.raises(FileNotFoundError, match="does not exist"):
             approved_path(r"C:\Users\jason\docs\ghost.wav", exists=True)
         with pytest.raises(ValueError, match="Not a file"):
             approved_path(r"C:\Users\jason\docs", exists=True)
