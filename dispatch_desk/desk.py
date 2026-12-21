@@ -388,21 +388,22 @@ class Desk:
             raise Refused('Waiting for ' + ', '.join(missing) + '. The job starts when every file has arrived.')
         if bad := [s for s in d['sources'] if not packet.SOURCE.fullmatch(s)]:
             raise Refused(f'"{bad[0]}" is not a frozen source. Write owner/repository and the full 40-letter commit.')
-        code = packet.fingerprint(d['title'], d['prompt'], [m['sha256'] for m, _ in material], d['sources'])
-        if code in have:
-            return None  # the same job dropped again
-        if d['job'] and codes_in(d['job']) != {code[:6].upper()}:
-            raise Refused('This drop does not match the job made on the phone. A file may be cut off. Send it again.')
         wanted = d['reviewers'] or [s['name'] for s in self.seats if s['name'] in ('GPT', 'Claude', 'Muse')]
         chosen = list(dict.fromkeys(self.seat(n)['name'] for n in wanted))
         if d['lane'] and not (self.base / seatlist.LANES / safe_name(d['lane'])).is_dir():
             raise Refused(f'There is no master box called "{d["lane"]}".')
+        lane = d['lane'] or DEFAULT_LANE
+        code = packet.fingerprint(d['title'], d['prompt'], [m['sha256'] for m, _ in material], chosen, d['outside'], lane, d['sources'])
+        if code in have:
+            return None  # the same job dropped again
+        if d['job'] and codes_in(d['job']) != {code[:6].upper()}:
+            raise Refused('This drop does not match the job made on the phone. A file may be cut off. Send it again.')
         day = d['date'] if len(d['date']) == 8 else datetime.now().strftime('%Y%m%d')
         job = f'JOB-{day}-{code[:6].upper()}'
         files_info = sorted((m for m, _ in material), key=lambda m: m['name'].casefold())
         prompt = packet.compose(job, code, d['title'], d['prompt'], files_info, d['sources'])
         # No times or names of who made it, so two machines making the same job write identical files.
-        manifest = {'desk': 2, 'job': job, 'code': code, 'title': d['title'], 'lane': d['lane'] or DEFAULT_LANE, 'seats': chosen,
+        manifest = {'desk': 2, 'job': job, 'code': code, 'title': d['title'], 'lane': lane, 'seats': chosen,
                     'outside': d['outside'], 'due_hours': d['due_hours'], 'files': files_info, 'packet_sha256': sha(prompt.encode()),
                     'prompt_words': packet.words(d['prompt']), 'sources': d['sources']}
         folder = self.jobs_dir / f'{job} - {safe_name(d["title"], 40)}'
@@ -433,16 +434,22 @@ class Desk:
             return 'Nothing needs a paste. Every reviewer on this job has a Dropbox box.\n'
         return '\n'.join([*out, '=' * 60, prompt])
 
-    def send(self, j):
-        prompt = (j.folder / 'PROMPT.txt').read_bytes()
-        if sha(prompt) != j.m['packet_sha256']:
-            self.trouble.append(f'{j.id}: PROMPT.txt was changed after the job started, so nothing more was sent. A new prompt is a new job.')
-            return
+    def changed(self, j):
+        """What no longer matches the job as it was frozen, or None. Checked before anything is handed to anyone."""
+        p = j.folder / 'PROMPT.txt'
+        if not p.is_file() or sha(p.read_bytes()) != j.m['packet_sha256']:
+            return 'PROMPT.txt is missing or was changed after the job started. A new prompt is a new job.'
         for f in j.m['files']:
             p = j.folder / 'Material' / f['name']
             if not p.is_file() or sha(p.read_bytes()) != f['sha256']:
-                self.trouble.append(f'{j.id}: {f["name"]} in Material is missing or was changed after the job started, so nothing more was sent.')
-                return
+                return f'{f["name"]} in Material is missing or was changed after the job started.'
+        return None
+
+    def send(self, j):
+        if why := self.changed(j):
+            self.trouble.append(f'{j.id}: {why} Nothing more was sent.')
+            return
+        prompt = (j.folder / 'PROMPT.txt').read_bytes()
         for name in j.m['seats']:
             state = j.state(name)[0]
             try:
@@ -613,6 +620,12 @@ class Desk:
             raise Refused('That job is closed.' if j.closed else f'{s["name"]} is not on this job.')
         if j.state(s['name'])[0] in ('returned', 'verified'):
             raise Refused(f'{s["name"]} has already answered. Nothing was sent.')
+        if why := self.changed(j):
+            raise Refused(why + ' Nothing was sent.')
+        if s['route'] == seatlist.PASTE and not j.m['outside']:
+            raise Refused('This job was not marked OK for outside reviewers. Nothing was sent.')
+        if j.state(s['name'])[0] in ('blocked', 'queued', 'withdrawn'):
+            raise Refused(f'{s["name"]} has not been sent this job yet, so there is nothing to repeat. {j.state(s["name"])[1]}'.strip())
         tries = len(j.of('retry', seat=s['name']))
         if tries >= 2:
             raise Refused(f'{s["name"]} has been tried three times. Leave them out, or use another route.')
@@ -671,7 +684,7 @@ class Desk:
         qs = [(q, s) for s in j.m['seats'] for r in j.replies(s) if r['sha256'] in inside.get(s, []) for q in r['questions']]
         if qs:
             out += ['', '## Questions the reviewers raised for Jason', ''] + [f'- {q} ({s})' for q, s in qs]
-        out += ['', '## The prompt', '', fence((j.folder / 'PROMPT.txt').read_text(encoding='utf-8'))]
+        out += ['', '## The prompt', '', self.changed(j) or fence((j.folder / 'PROMPT.txt').read_text(encoding='utf-8'))]
         for s in j.m['seats']:
             for i, r in enumerate([r for r in j.replies(s) if r['sha256'] in inside.get(s, [])]):
                 kept = j.folder / r['file']

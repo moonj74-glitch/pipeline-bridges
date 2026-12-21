@@ -368,8 +368,10 @@ def test_folder_links_and_escapes(root):
 
 
 def test_same_words_same_job():
-    assert packet.fingerprint('A', 'x\r\ny ', ['2', '1']) == packet.fingerprint(' A', 'x\ny', ['1', '2'])
-    assert packet.fingerprint('A', 'x', []) != packet.fingerprint('A', 'y', [])
+    base = ('A', 'x\ny', ['1', '2'], ['GPT', 'Muse'], False, 'Programming')
+    assert packet.fingerprint('A ', 'x\r\ny ', ['2', '1'], ['Muse', 'GPT'], False, 'Programming') == packet.fingerprint(*base)
+    for i, other in enumerate(['B', 'z', ['1'], ['GPT'], True, 'Master Hub']):
+        assert packet.fingerprint(*[other if k == i else v for k, v in enumerate(base)]) != packet.fingerprint(*base)
 
 
 def test_changed_material_or_filed_reply_is_never_passed_on(root):
@@ -451,3 +453,36 @@ def test_nothing_in_a_drop_can_choose_a_path(root):
     inside = {p.resolve() for p in d.jobs_dir.rglob('*')}
     assert all(p.is_relative_to(d.jobs_dir) for p in inside)
     assert {p.name for p in root.iterdir()} == {'07 Master Boxes', 'Claude Box', '03 Handoffs', '01 Submissions', '09 Dispatch Desk'}
+
+
+def test_a_retry_obeys_every_rule_a_first_send_does(root):
+    """GPT's review of fb8eaae: a retry could send a changed prompt, and could get round the outside-reviewer rule."""
+    d = open_desk(root)
+    drop(root, seats='GPT, Perplexity', extra='', files={'song.pdf': b'as dropped'})
+    d.check()
+    j = d.jobs()[0]
+    with pytest.raises(Refused, match='not marked OK for outside'):
+        d.retry(j.id, 'Perplexity')
+    (j.folder / 'Material/song.pdf').write_bytes(b'swapped')
+    with pytest.raises(Refused, match='song.pdf in Material'):
+        d.retry(j.id, 'GPT')
+    (j.folder / 'Material/song.pdf').write_bytes(b'as dropped')
+    (j.folder / 'PROMPT.txt').write_text('Altered')
+    with pytest.raises(Refused, match='PROMPT.txt is missing or was changed'):
+        d.retry(j.id, 'GPT')
+    assert not d.job(j.id).of('retry') and len(list((root / '07 Master Boxes/Master Hub/Inbox').iterdir())) == 1
+    assert 'Altered' not in d.close(j.id, 'Muse').read_text()
+
+
+def test_the_same_prompt_for_other_reviewers_is_another_job(root):
+    """GPT's review of fb8eaae: asking a different reviewer was treated as a repeat and quietly dropped."""
+    d = open_desk(root)
+    f = drop(root, seats='GPT', extra='')
+    d.check()
+    text = (f / 'Prompt.txt').read_text()
+    for change in (('Reviewers: GPT', 'Reviewers: Claude'), ('Reviewers: GPT', 'Reviewers: GPT, Claude'), ('Date: 2026-12-20', 'Date: 2026-12-20\nLane: Programming'),
+                   ('Date: 2026-12-20', 'Date: 2026-12-20\nOutside reviewers: yes')):
+        (f / 'Prompt.txt').write_text(text.replace(*change))
+        assert len(d.check()['new']) == 1, change
+    (f / 'Prompt.txt').write_text(text.replace('Date: 2026-12-20', 'Due: 2 days'))
+    assert not d.check()['new'], 'only the deadline differs, so it is the same job'

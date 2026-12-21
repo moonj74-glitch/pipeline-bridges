@@ -42,7 +42,7 @@ Without these lines it goes to GPT, Claude and Muse. Reviewers that need a paste
 ## What it promises
 
 - **One prompt.** Every reviewer gets the same bytes. A changed prompt is a new job.
-- **No doubles.** A job is named from its title, prompt and files, so dropping it twice, or starting it on two computers, makes one job.
+- **No doubles.** A job is named from its title, prompt, files, frozen commits, reviewers, master box and whether it may go outside, so dropping it twice, or starting it on two computers, makes one job.
 - **Honest status.** "In their box" is not "working on it", and that is not "reply is in". A file in a box does not wake a chat.
 - **Safe after a crash.** Everything that happens is its own small file in the job's `log`, never edited. The next check finishes what was interrupted.
 - **A reply is not a verdict.** "Reply is in" means a complete file arrived. "Checked" means a coordinator read it. The model name is what the reviewer said, not proof.

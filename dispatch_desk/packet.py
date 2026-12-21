@@ -24,9 +24,11 @@ def tidy(text: str) -> str:
     return unicodedata.normalize('NFC', text.replace('\ufeff', '').replace('\r\n', '\n').replace('\r', '\n')).strip()
 
 
-def fingerprint(title: str, prompt: str, file_hashes, sources=()) -> str:
-    """The same title, prompt and files always give the same answer, on any machine."""
-    return sha('\n'.join(['desk1', tidy(title), tidy(prompt), *sorted(file_hashes), *(['sources', *sources] if sources else [])]).encode())
+def fingerprint(title: str, prompt: str, file_hashes, seats, outside: bool, lane: str, sources=()) -> str:
+    """The same job always gives the same answer, on any machine. Who it goes to, whether it may leave Jason's own
+    boxes, and which master box it belongs to are part of the job, so changing one of those is a new job."""
+    return sha('\n'.join(['desk2', tidy(title), tidy(prompt), *sorted(file_hashes), *(['sources', *sources] if sources else []),
+                          'to', *sorted(seats), 'outside ' + ('yes' if outside else 'no'), 'lane ' + lane]).encode())
 
 
 def read_drop(text: str, name: str) -> dict:

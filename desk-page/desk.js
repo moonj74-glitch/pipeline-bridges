@@ -21,9 +21,9 @@ const cleanName = (name) => {
 };
 const byName = (a, b) => { const x = a.name.toLowerCase(), y = b.name.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; };
 
-async function packet({ title, prompt, files, date }) {
+async function packet({ title, prompt, files, date, seats, outside, lane }) {
   title = tidy(title); prompt = tidy(prompt);
-  const code = await hex(new TextEncoder().encode(['desk1', title, prompt, ...files.map((f) => f.sha256).sort()].join('\n')));
+  const code = await hex(new TextEncoder().encode(['desk2', title, prompt, ...files.map((f) => f.sha256).sort(), 'to', ...[...seats].sort(), `outside ${outside ? 'yes' : 'no'}`, `lane ${lane}`].join('\n')));
   const job = `JOB-${date}-${code.slice(0, 6).toUpperCase()}`;
   const material = [...files].sort(byName).map((f) => `- ${f.name} (${f.size} bytes, check ${f.sha256.slice(0, 12)})`).join('\n') || '- None. The prompt is the whole job.';
   const text = `DISPATCH DESK JOB ${job}
@@ -111,7 +111,7 @@ if (typeof document !== 'undefined') (() => {
       for (const f of files) info.push({ name: cleanName(f.name), size: f.size, sha256: await hex(await f.arrayBuffer()) });
       if (new Set(info.map((f) => f.name.toLowerCase())).size !== info.length) return say('Two files have the same name. Rename one.');
       const t = new Date(), date = `${t.getFullYear()}${String(t.getMonth() + 1).padStart(2, '0')}${String(t.getDate()).padStart(2, '0')}`;
-      const p = await packet({ title: $('title').value, prompt: $('prompt').value, files: info, date });
+      const p = await packet({ title: $('title').value, prompt: $('prompt').value, files: info, date, seats, outside, lane: $('lane').value });
       const old = merge(jobs, read()).find((j) => j.code === p.code);
       if (old) { jobs = merge(jobs, read()); draw(); say('You already made this exact job. It is at the top.'); return; }
       const j = { ...p, date, lane: $('lane').value, due: $('due').value, outside, seats, files: info, made: Date.now(), sent: false, replies: {} };
