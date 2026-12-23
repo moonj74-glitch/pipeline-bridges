@@ -666,3 +666,37 @@ def test_a_reply_in_a_jobs_own_reviewer_folder(root):
     (d.returns / 'gpt.txt').write_text(reply(one.id, 'GPT'))
     d.check()
     assert not listed(d.check()), 'the other job still waiting for GPT has nothing to do with this folder'
+
+
+@pytest.mark.parametrize('stray', ['[]', '"x"', '{"at": 5, "what": "claimed", "by": "Muse"}',
+                                   '{"at": "20260101T000000000000Z", "what": "takeover", "by": "Muse"}',
+                                   '{"at": "not a time", "what": "claimed", "by": "Muse"}'])
+def test_a_stray_log_file_stops_only_its_own_job(root, stray):
+    """A valid-JSON file in a job's log that is not a desk entry used to stop the whole check with a Python error."""
+    d = open_desk(root)
+    drop(root)
+    drop(root, title='Second job', prompt='Check the verse.')
+    d.check()
+    bad, good = d.jobs()
+    (bad.folder / 'log' / 'zz-stray.json').write_text(stray, encoding='utf-8')
+    r = d.check()
+    assert any(bad.id in t and 'not a desk log entry' in t for t in r['trouble'])
+    assert [j.id for j in d.jobs()] == [good.id]
+    assert main(['--desk', str(d.folder), '--by', 'Muse', 'check']) == 1
+
+
+def test_a_log_entry_cannot_pull_a_file_from_outside_the_job_into_the_holder(root):
+    outside = root.parent / (root.name + '-outside.txt')
+    outside.write_text('TEXT FROM OUTSIDE THE DESK')
+    d = open_desk(root)
+    drop(root, seats='GPT')
+    d.check()
+    j = d.jobs()[0]
+    entry = {'at': '29990101T000000000000Z', 'what': 'returned', 'by': 'Muse', 'seat': 'GPT', 'sha256': packet.sha(outside.read_bytes()),
+             'file': Path('..', '..', '..', '..', outside.name).as_posix(), 'found': 'a.txt', 'shape': 'whole', 'why': '',
+             'words': 5, 'questions': [], 'late': False}
+    (j.folder / 'log' / '29990101T000000000000Z-returned-x.json').write_text(json.dumps(entry))
+    with pytest.raises(Refused):
+        d.close(j.id, 'GPT')
+    assert not (j.folder / 'CONSOLIDATION.md').exists()
+    assert any('points outside the job folder' in t for t in d.check()['trouble'])

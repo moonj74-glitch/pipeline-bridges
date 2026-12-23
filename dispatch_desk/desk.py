@@ -17,7 +17,7 @@ import time
 import zipfile
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from xml.etree import ElementTree
 
 from . import packet, seats as seatlist
@@ -116,6 +116,48 @@ def codes_in(text):
     return {a or b for a, b in CODE.findall(text or '')}
 
 
+# What each kind of log entry must carry, as the desk itself writes it. A synced or hand-made file that is valid JSON
+# but not one of these is refused for its own job only, instead of stopping the whole check with a Python error.
+ENTRY = {
+    'takeover': {'previous': str, 'why': str},
+    'blocked': {'seat': str, 'why': str},
+    'delivered': {'seat': str, 'route': str},
+    'sent again': {'seat': str, 'why': str},
+    'picked up': {'seat': str, 'file': str},
+    'returned': {'seat': str, 'sha256': str, 'file': str, 'found': str, 'shape': str, 'why': str, 'words': int,
+                 'questions': list, 'late': bool},
+    'retry': {'seat': str},
+    'verified': {'seat': str, 'sha256': str, 'note': str},
+    'withdrawn': {'seat': str, 'why': str},
+    'closed': {'guide': str, 'replies': dict},
+}
+
+
+def entry_problem(e):
+    """Why a log file is not a desk log entry, or None."""
+    if not isinstance(e, dict):
+        return 'it is not a log entry'
+    for key in ('at', 'what', 'by'):
+        if not isinstance(e.get(key), str):
+            return f'its "{key}" is missing or not text'
+    try:
+        when(e['at'])
+    except ValueError:
+        return "its time is not in the desk's format"
+    for key, kind in ENTRY.get(e['what'], {}).items():
+        if not isinstance(e.get(key), kind) or (kind is int and isinstance(e.get(key), bool)):
+            return f'its "{key}" is missing or the wrong kind'
+    if e['what'] == 'returned':
+        win, posix = PureWindowsPath(e['file']), PurePosixPath(e['file'])
+        if win.is_absolute() or win.drive or win.root or posix.is_absolute() or '..' in win.parts or '..' in posix.parts:
+            return 'it points outside the job folder'
+        if not all(isinstance(q, str) for q in e['questions']):
+            return 'its questions are not text'
+    if e['what'] == 'closed' and not all(isinstance(v, list) for v in e['replies'].values()):
+        return 'its list of replies is damaged'
+    return None
+
+
 class Job:
     def __init__(self, folder: Path):
         self.folder = folder
@@ -152,6 +194,8 @@ class Job:
                 key = json.dumps(e, sort_keys=True)
             except (OSError, ValueError):
                 continue  # still syncing; the next check will read it
+            if why := entry_problem(e):
+                raise ValueError(f'log/{f.name} is not a desk log entry: {why}')
             if key not in seen:  # a "conflicted copy" of the same note counts once
                 seen.add(key)
                 self.events.append(e)
@@ -375,7 +419,7 @@ class Desk:
                 if job:
                     have[job.code] = job
                     made.append(job.id)
-            except (Refused, OSError) as e:
+            except (Refused, OSError, ValueError, KeyError) as e:  # same as jobs(): one bad job never stops the check
                 self.trouble.append(f'{name}: {e}')
         return made
 
