@@ -30,6 +30,7 @@ Plan format (JSON):
 from __future__ import annotations
 
 import hashlib
+import math
 from fractions import Fraction
 from pathlib import Path
 
@@ -70,10 +71,28 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _depth(layer):
+    """A layer depth must be a real, finite number; NaN would make any two layers look
+    'different' and let one flat picture pass as parallax."""
+    value = layer.get("depth", 0)
+    if isinstance(value, bool):
+        return None
+    try:
+        depth = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(depth, 6) if math.isfinite(depth) else None
+
+
 def check_sources(sources: dict) -> list[str]:
     """Read-only: each source must exist and still match the hash recorded for it."""
     errors = []
+    if not isinstance(sources or {}, dict):
+        return ["the plan's sources must be a list of named entries (a JSON object)"]
     for name, entry in sorted((sources or {}).items()):
+        if not isinstance(entry or {}, dict):
+            errors.append(f"source {name}: entry must have a path and a sha256")
+            continue
         path = Path(str((entry or {}).get("path", "")))
         want = str((entry or {}).get("sha256", "")).lower()
         if not want:
@@ -85,21 +104,30 @@ def check_sources(sources: dict) -> list[str]:
     return errors
 
 
-def _classify(shot, label, errors, notes):
+def _classify(shot, label, errors, notes, start=None, end=None):
     kind = shot.get("kind", "still")
-    if kind not in KINDS:
+    if not isinstance(kind, str) or kind not in KINDS:
         errors.append(f"{label}: unknown shot kind {kind!r}")
         return "rejected"
     effects = shot.get("effects") or []
+    if not isinstance(effects, list):
+        errors.append(f"{label}: effects must be a list")
+        return "rejected"
     types = []
     for i, eff in enumerate(effects):
-        t = str((eff or {}).get("type", "")).strip().lower()
+        if not isinstance(eff, dict):
+            errors.append(f"{label}: effect {i + 1} must be an object with a type")
+            continue
+        t = str(eff.get("type", "")).strip().lower()
         if t not in KNOWN:
             errors.append(f"{label}: effect {i + 1} has unknown type {t!r}")
             continue
         types.append((t, eff))
 
     if shot.get("hold"):
+        if kind in TRUE_MOTION_KINDS:
+            errors.append(f"{label}: protected hold must not be animated (kind {kind})")
+            return "rejected"
         if types:
             errors.append(f"{label}: protected hold must not be animated "
                           f"(planned: {', '.join(t for t, _ in types)})")
@@ -109,6 +137,9 @@ def _classify(shot, label, errors, notes):
 
     bad = False
     layers = shot.get("layers") or []
+    if not isinstance(layers, list):
+        errors.append(f"{label}: layers must be a list")
+        return "rejected"
     for t, eff in types:
         if t in FAKE_MOTION:
             errors.append(f"{label}: '{t}' fakes motion by distorting the picture (I2); "
@@ -120,8 +151,11 @@ def _classify(shot, label, errors, notes):
                               "confined to the background")
                 bad = True
         elif t == "parallax":
-            depths = {round(float(l.get("depth", 0)), 6) for l in layers if isinstance(l, dict)}
-            if len(layers) < 2 or len(depths) < 2:
+            depths = [_depth(l) for l in layers if isinstance(l, dict)]
+            if any(d is None for d in depths):
+                errors.append(f"{label}: every layer depth must be a finite number")
+                bad = True
+            elif len(layers) < 2 or len(set(depths)) < 2:
                 errors.append(f"{label}: parallax needs at least two separated layers at "
                               "different depths; one flat picture cannot have parallax")
                 bad = True
@@ -129,7 +163,7 @@ def _classify(shot, label, errors, notes):
             s, e = eff.get("start"), eff.get("end")
             if not (isinstance(s, int) and isinstance(e, int) and not isinstance(s, bool)
                     and not isinstance(e, bool)
-                    and shot.get("start", 0) <= s < e <= shot.get("end", 0)):
+                    and start is not None and end is not None and start <= s < e <= end):
                 errors.append(f"{label}: lyric card times must be whole frames inside the shot")
                 bad = True
     if bad:
@@ -154,6 +188,9 @@ def check_plan(plan: dict, verify_sources: bool = True) -> dict:
     hash them when verify_sources is True; never writes."""
     errors: list[str] = []
     notes: list[str] = []
+    if not isinstance(plan, dict):
+        return {"ok": False, "errors": ["the plan must be a JSON object"], "notes": [],
+                "shots": {}, "fps": None}
     try:
         fps = parse_fps(plan.get("fps"))
     except ValueError as e:
@@ -161,13 +198,19 @@ def check_plan(plan: dict, verify_sources: bool = True) -> dict:
     duration = _frame(plan.get("duration_frames"), "song length", errors)
 
     shots = plan.get("shots") or []
-    if not shots:
+    if not isinstance(shots, list):
+        errors.append("the plan's shots must be a list")
+        shots = []
+    elif not shots:
         errors.append("the plan has no shots")
     classes: dict[str, str] = {}
     boundaries = {0}
     previous_end = 0
     for n, shot in enumerate(shots):
-        sid = str((shot or {}).get("id") or f"shot {n + 1}")
+        if not isinstance(shot, dict):
+            errors.append(f"shot {n + 1}: must be an object, not {type(shot).__name__}")
+            continue
+        sid = str(shot.get("id") or f"shot {n + 1}")
         label = f"shot {sid}"
         if sid in classes:
             errors.append(f"{label}: the same shot id is used twice")
@@ -185,13 +228,19 @@ def check_plan(plan: dict, verify_sources: bool = True) -> dict:
             previous_end = max(previous_end, end)
             boundaries.add(end)
         src = shot.get("source")
-        if src is not None and src not in (plan.get("sources") or {}):
+        listed = plan.get("sources") or {}
+        if src is not None and (not isinstance(listed, dict) or not isinstance(src, str)
+                                or src not in listed):
             errors.append(f"{label}: source {src!r} is not listed in the plan's sources")
-        classes[sid] = _classify(shot, label, errors, notes)
+        classes[sid] = _classify(shot, label, errors, notes, start, end)
     if duration is not None and shots and previous_end < duration:
         errors.append(f"the shots stop {duration - previous_end} frames before the end of the song")
 
-    for i, cut in enumerate(plan.get("beat_cuts") or []):
+    cuts = plan.get("beat_cuts") or []
+    if not isinstance(cuts, list):
+        errors.append("beat cuts must be a list of frame numbers")
+        cuts = []
+    for i, cut in enumerate(cuts):
         f = _frame(cut, f"beat cut {i + 1}", errors)
         if f is None:
             continue

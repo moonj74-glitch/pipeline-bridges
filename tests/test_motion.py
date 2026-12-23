@@ -139,3 +139,49 @@ def test_command_line_reports_and_fails_closed(tmp_path, capsys):
     bad["shots"][0]["effects"] = [{"type": "warp"}]
     good.write_text(json.dumps(bad))
     assert cli.main(["motion-check", "--plan", str(good), "--skip-source-hashes"]) == 1
+
+
+def test_nan_layer_depths_are_not_separated_layers():
+    """Two layers at depth NaN used to pass as parallax (NaN != NaN), so one flat
+    picture was reported as true motion with exit code 0."""
+    p = plan()
+    p["shots"][1]["layers"] = [{"name": "a", "depth": "nan"}, {"name": "b", "depth": "nan"}]
+    r = check_plan(p, verify_sources=False)
+    assert not r["ok"] and r["shots"]["S2"] == "rejected"
+    assert any("finite number" in e for e in r["errors"])
+    p["shots"][1]["layers"] = [{"name": "a", "depth": "far"}, {"name": "b", "depth": 1.0}]
+    r = check_plan(p, verify_sources=False)
+    assert not r["ok"] and any("finite number" in e for e in r["errors"])
+
+
+def test_a_protected_hold_cannot_be_a_moving_shot():
+    p = plan()
+    p["shots"][2]["kind"] = "lip_sync"
+    r = check_plan(p, verify_sources=False)
+    assert not r["ok"] and r["shots"]["S3"] == "rejected"
+    assert any("protected hold must not be animated" in e for e in r["errors"])
+
+
+@pytest.mark.parametrize("bad", [
+    [1, 2],
+    {"fps": "24", "duration_frames": 10, "shots": [None]},
+    {"fps": "24", "duration_frames": 10, "shots": "S1"},
+    {"fps": "24", "duration_frames": 10, "shots": [{"id": "S1", "start": 0, "end": 10, "effects": "warp"}]},
+    {"fps": "24", "duration_frames": 10, "shots": [{"id": "S1", "start": 0, "end": 10, "effects": ["warp"]}]},
+    {"fps": "24", "duration_frames": 10, "shots": [{"id": "S1", "start": 0, "end": 10, "layers": "bg"}]},
+    {"fps": "24", "duration_frames": 10, "shots": [{"id": "S1", "start": "0", "end": 10,
+                                                    "effects": [{"type": "lyric_card", "start": 1, "end": 2}]}]},
+    {"fps": "24", "duration_frames": 10, "shots": [{"id": "S1", "start": 0, "end": 10}], "beat_cuts": 5},
+    {"fps": "24", "duration_frames": 10, "sources": ["a"], "shots": [{"id": "S1", "start": 0, "end": 10, "source": "a"}]},
+    {"fps": "24", "duration_frames": 10, "sources": {"a": "C:/x.png"}, "shots": [{"id": "S1", "start": 0, "end": 10}]},
+])
+def test_malformed_plans_fail_with_a_message_instead_of_crashing(bad):
+    r = check_plan(bad, verify_sources=True)
+    assert r["ok"] is False and r["errors"]
+
+
+def test_cli_reports_a_malformed_plan_as_failed(tmp_path, capsys):
+    f = tmp_path / "plan.json"
+    f.write_text(json.dumps({"fps": "24", "duration_frames": 10, "shots": [None]}), encoding="utf-8")
+    assert cli.main(["motion-check", "--plan", str(f), "--skip-source-hashes"]) == 1
+    assert '"status": "failed"' in capsys.readouterr().out
