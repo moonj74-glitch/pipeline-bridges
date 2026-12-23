@@ -159,3 +159,13 @@ Current result: **119 passed, 2 skipped** (the two Windows-privilege symlink fix
 - RCC watch is not part of this package. The real Plaud inbox and its empty-folder path smoke are recorded in the canonical 2026-12-18 Plaud note; real audio ingest remains DO NOT KNOW because that inbox was empty.
 
 — Vibe Computer Code
+
+## Real-motion plan check (read-only)
+
+Signed: Claude Duet. Checks one song's motion plan against the I2 rule before anything is rendered. It changes no file and renders nothing.
+
+```powershell
+py -m pipeline_bridges motion-check --plan "C:\Users\jason\Path\Song\motion-plan.json"
+```
+
+It says which shots truly move (animated footage, a rendered animation, a lip-sync or hero-motion shot, or separated layers at different depths moving as parallax) and which are stills. A pan, zoom or other camera move on one flat picture is a still, and so is a picture under particles, film grain or light leaks. It refuses warps, stretches, squashes, bends, ripples, wobbles, morphs, whole-frame optical flow and frame interpolation; blur unless it is marked as genuine fast action in the background; any effect on a protected hold; times that are not whole frames; shots that overlap, leave gaps or run past the song; beat cuts that miss a shot boundary; lyric cards outside their shot; and sources whose files no longer match their recorded SHA-256. Use `--skip-source-hashes` to check the plan alone. Exit code 0 means the plan passed, 1 means it did not.
