@@ -49,3 +49,11 @@ def test_the_list_is_readable_by_a_program(capsys):
     assert suite.main(["list", "--json"]) == 0
     assert {r["tool"] for r in json.loads(capsys.readouterr().out)} == set(suite.TOOLS)
     assert suite.main(["nothing"]) == 2
+
+
+def test_the_chain_runs_its_lyric_step_with_the_speech_python(started):
+    if not (suite.SPEECH / ".venv" / "Scripts" / "python.exe").is_file():
+        pytest.skip("the transcriber's own Python is not on this computer")
+    suite.main(["bridges", "run", "--tool", "lyric-timer", "--job", "a"])
+    suite.main(["bridges", "run", "--tool", "shotlist", "--job", "a"])
+    assert ".venv" in started[0][0][0] and started[1][0][0] == suite.sys.executable

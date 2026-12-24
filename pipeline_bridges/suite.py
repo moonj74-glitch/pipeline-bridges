@@ -45,7 +45,7 @@ TOOLS = {
     "manuscript-review": (ROOT / "manuscript-review-bot", "manuscript_review_bot", "whole-manuscript reviews",
                           {"init", "status", "usage", "--dry-run"}),
 }
-SPEECH_TOOLS = {"lyric-timer", "transcribe", "recordings"}  # draft-stills only borrows its path checks
+SPEECH_TOOLS = {"lyric-timer", "transcribe", "recordings"}  # draft-stills and bridges only borrow from it
 
 
 def spends(name: str, args: list) -> bool:
@@ -63,10 +63,11 @@ def command(name: str, args: list) -> tuple:
     if entry.endswith(".js"):
         return ["node", str(folder / entry), *args], env
     python, paths = sys.executable, [str(folder)]
-    if name in SPEECH_TOOLS or name == "draft-stills":
+    if name in SPEECH_TOOLS or name in ("draft-stills", "bridges"):
         paths.append(str(SPEECH))
     own = SPEECH / ".venv" / "Scripts" / "python.exe"  # has the speech library, but not the Word one that export needs
-    if name in SPEECH_TOOLS and args[:1] != ["export"] and own.is_file():
+    speech = name in SPEECH_TOOLS and args[:1] != ["export"] or name == "bridges" and "lyric-timer" in args
+    if speech and own.is_file():
         python = str(own)
     env["PYTHONPATH"] = os.pathsep.join(paths)
     return [python, "-m", entry, *args], env
