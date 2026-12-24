@@ -65,6 +65,26 @@ function look(job, text) {
   return ['whole', 'Saved. The whole reply is here.'];
 }
 
+/* Two tabs may each hold a copy of the jobs. A job is the same job by its ID. For each reviewer the newest reply
+   written wins, whichever tab holds it, so an older tab can never put back a reply that was replaced (DD-2, Round 5).
+   Replies saved before this change have no time; between two such replies this tab's copy wins, as before. */
+function mergeJobs(mine, theirs) {
+  const out = new Map(theirs.map((j) => [j.job, j]));
+  for (const j of mine) {
+    const t = out.get(j.job);
+    if (!t) { out.set(j.job, j); continue; }
+    const replies = { ...(t.replies || {}) };
+    for (const [n, r] of Object.entries(j.replies || {})) {
+      const o = replies[n];
+      if (!o) replies[n] = r;
+      else if (o.text === r.text) replies[n] = { ...((r.at || 0) >= (o.at || 0) ? r : o), sent: !!(o.sent || r.sent) };
+      else replies[n] = (r.at || 0) >= (o.at || 0) ? r : o;
+    }
+    out.set(j.job, { ...t, ...j, sent: !!(t.sent || j.sent), replies });
+  }
+  return [...out.values()].sort((a, b) => b.made - a.made);
+}
+
 if (typeof document !== 'undefined') (() => {
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };
@@ -72,11 +92,10 @@ if (typeof document !== 'undefined') (() => {
   const KEY = 'dispatch-desk-jobs';
   let jobs = [], kept = true; const picked = new Map(); // files stay in memory only
   const read = () => { try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(v) ? v.filter((j) => j && j.job && j.text && Array.isArray(j.seats)) : []; } catch { return []; } };
-  const merge = (mine, theirs) => { // another tab may have added a job or a reply
-    const out = new Map(theirs.map((j) => [j.job, j]));
-    for (const j of mine) { const t = out.get(j.job); out.set(j.job, t ? { ...t, ...j, replies: { ...t.replies, ...j.replies } } : j); }
-    return [...out.values()].sort((a, b) => b.made - a.made);
-  };
+  const merge = mergeJobs; // another tab may have added a job or a reply
+  // DD-1: a button acts on the job as it is NOW, found by its ID, never on the copy that was drawn. Another tab can
+  // replace every copy (a new job, a new reply) while this page waits with a half-typed reply.
+  const live = (id) => { jobs = merge(jobs, read()).filter((x) => !dropped.has(x.job)); return jobs.find((x) => x.job === id); };
   let dropped = new Set();
   const save = () => {
     jobs = merge(jobs, read()).filter((j) => !dropped.has(j.job));
@@ -137,7 +156,7 @@ if (typeof document !== 'undefined') (() => {
         const have = picked.get(j.job) || [];
         if (have.length !== j.files.length) return say('Your phone no longer has the files for this job. Make it again with the same title, prompt and files.');
         const out = [plain(`${tag} job.txt`, dropText(j)), ...have.map((f, i) => new File([f], `${tag} - ${j.files[i].name}`, { type: f.type }))];
-        if (await share(out, j.title, '01 Drop')) { j.sent = true; save(); draw(); say('If you saved it in 01 Drop, the desk takes it from there. The same job twice is harmless.'); }
+        if (await share(out, j.title, '01 Drop')) { const cur = live(j.job); if (cur) cur.sent = true; save(); draw(); say('If you saved it in 01 Drop, the desk takes it from there. The same job twice is harmless.'); }
       };
       card.append(el('div', { className: 'row' }, send));
       if (boxed.length) card.append(el('p', { className: 'soft', textContent: `${boxed.join(', ')} will answer in Dropbox. Open DESK STATUS there to see who is in.` }));
@@ -156,10 +175,14 @@ if (typeof document !== 'undefined') (() => {
           d.append(el('summary', { textContent: r ? 'Replace the reply' : 'Paste their reply' }), el('label', { htmlFor: id, textContent: `${n}'s whole answer` }), area, el('div', { className: 'row' }, ok));
           ok.onclick = () => {
             const [shape, words] = look(j.job, area.value); if (shape === 'bad') return say(words);
-            const twin = Object.entries(j.replies).find(([k, v]) => k !== n && v.text === area.value);
+            const cur = live(j.job);
+            if (!cur) return say('This job was removed from this phone in another tab. The reply was not saved. Copy it before you leave.');
+            const twin = Object.entries(cur.replies).find(([k, v]) => k !== n && v.text === area.value);
             if (twin) return say(`That is the same text you saved for ${twin[0]}.`);
-            if (r && r.text !== area.value && !confirm(`Replace the reply you saved from ${n}?`)) return;
-            j.replies[n] = { text: area.value, shape, sent: false }; if (save()) { draw(); say(words); }
+            const was = cur.replies[n];
+            if (was && was.text !== area.value && !confirm(`Replace the reply you saved from ${n}?`)) return;
+            cur.replies[n] = { text: area.value, shape, sent: false, at: Date.now() };
+            if (save()) { area.value = ''; draw(); say(words); }
           };
           if (typed.has(id) && !(r && r.text === typed.get(id))) { area.value = typed.get(id); d.open = true; }
           li.append(d); list.append(li);
@@ -168,8 +191,16 @@ if (typeof document !== 'undefined') (() => {
         if (back.length) {
           const b = el('button', { className: unsent.length ? 'main' : '', textContent: unsent.length ? `Send ${unsent.length} ${unsent.length === 1 ? 'reply' : 'replies'} to Dropbox` : 'Send the replies again' });
           b.onclick = async () => {
-            const which = unsent.length ? unsent : back;
-            if (await share(which.map((n) => plain(`${tag} reply - ${n}.txt`, j.replies[n].text)), `${j.title} replies`, '03 Returns')) { for (const n of which) j.replies[n].sent = true; save(); draw(); say('If you saved them in 03 Returns, the desk files them from there.'); }
+            const cur = live(j.job); // DD-2: send the newest replies, never the ones this tab drew earlier
+            if (!cur) { draw(); return say('This job was removed from this phone in another tab.'); }
+            const have = paste.filter((n) => cur.replies[n]), fresh = have.filter((n) => !cur.replies[n].sent), which = fresh.length ? fresh : have;
+            if (!which.length) { draw(); return say('There is no reply to send yet.'); }
+            const texts = Object.fromEntries(which.map((n) => [n, cur.replies[n].text]));
+            if (await share(which.map((n) => plain(`${tag} reply - ${n}.txt`, texts[n])), `${j.title} replies`, '03 Returns')) {
+              const after = live(j.job); // only what was really shared is marked shared
+              if (after) for (const n of which) if (after.replies[n] && after.replies[n].text === texts[n]) after.replies[n].sent = true;
+              save(); draw(); say('If you saved them in 03 Returns, the desk files them from there.');
+            }
           };
           card.append(b);
         }
@@ -178,7 +209,7 @@ if (typeof document !== 'undefined') (() => {
       gone.setAttribute('aria-label', `Remove from this phone: ${j.title}`);
       gone.onclick = () => {
         const risk = !j.sent || unsent.length; if (!confirm(risk ? 'Some of this has not been shared to Dropbox. Remove it anyway?' : 'Remove it from this phone? Dropbox is not touched.')) return;
-        dropped.add(j.job); jobs = jobs.filter((x) => x !== j); picked.delete(j.job); save(); draw(); $('title').focus();
+        dropped.add(j.job); jobs = jobs.filter((x) => x.job !== j.job); picked.delete(j.job); save(); draw(); $('title').focus();
       };
       card.append(el('div', { className: 'row' }, gone)); box.append(card);
     }
@@ -187,4 +218,4 @@ if (typeof document !== 'undefined') (() => {
   window.addEventListener('beforeunload', (e) => { if (!kept) { e.preventDefault(); e.returnValue = ''; } });
   jobs = read(); draw();
 })();
-if (typeof module !== 'undefined') module.exports = { packet, dropText, look, cleanName };
+if (typeof module !== 'undefined') module.exports = { packet, dropText, look, cleanName, mergeJobs };

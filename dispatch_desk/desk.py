@@ -133,6 +133,15 @@ ENTRY = {
 }
 
 
+def is_receipt(f, text, job_id=None):
+    """A receipt only says a reviewer has started. The file name must START with RECEIPT, and the text must not carry the
+    ending line: a whole reply about, say, a "Receipt scanner" is a reply (DD-3, Round 5)."""
+    if not re.match(r'[\W_]*receipt\b', f.name, re.I):
+        return False
+    mark = (f'END OF REVIEW {job_id}' if job_id else 'END OF REVIEW').upper()
+    return mark not in '\n'.join([x for x in (text or '').splitlines() if x.strip()][-4:]).upper()
+
+
 def entry_problem(e):
     """Why a log file is not a desk log entry, or None."""
     if not isinstance(e, dict):
@@ -299,6 +308,7 @@ class Desk:
         self.base = self.folder.parent
         self.seats = seatlist.load(self.folder)
         self.trouble = []
+        self.settling = []
 
     def seat(self, name):
         s = seatlist.find(self.seats, name)
@@ -584,7 +594,7 @@ class Desk:
     def unnamed(self, f, text, seat, place, jobs):
         """Is this a reply that names no job, in the folder of a reviewer whose reply is still wanted? It is only pointed
         out, once however often the desk is checked: guessing the job could file one reviewer's words under the wrong one."""
-        if not seat or re.search(r'\breceipt\b', f.name, re.I):
+        if not seat or is_receipt(f, text):
             return False
         if text is None:  # a kind of file that cannot be read here; only its name can tell
             tail = re.search(r'(?:reply|review)\s*-\s*(.+)$', f.stem, re.I)
@@ -598,6 +608,7 @@ class Desk:
 
     def collect(self, jobs):
         got, stray = [], {}
+        self.settling = []
         for j in jobs:
             if not j.closed and (why := j.broken()):
                 self.trouble.append(f'{j.id}: {why} Its replies are left where they are.')
@@ -612,7 +623,10 @@ class Desk:
                 if f.name.startswith(('.', '~$')) or not f.is_file() or f.is_symlink():
                     continue
                 try:
-                    if not self.still(f) or f.stat().st_size > MAX_FILE:
+                    if f.stat().st_size > MAX_FILE:
+                        continue
+                    if not self.still(f):
+                        self.settling.append(f)  # DD-4: a reply may be landing right now; close() waits for it
                         continue
                     text = text_of(f)
                     codes = codes_in(f.name.upper()) or codes_in((text or '')[:3000]) or codes_in((text or '')[-500:])
@@ -638,13 +652,14 @@ class Desk:
                         continue
                     if (j.id, seat, sha(data)) in filed:
                         continue
-                    if re.search(r'\breceipt\b', f.name, re.I):
+                    if is_receipt(f, text, j.id):
                         if not j.of('picked up', seat=seat):
                             j.note('picked up', self.by, seat=seat, file=f.name)
                         continue
                     self.file_reply(j, seat, f, data, text, doubt)
                     filed.add((j.id, seat, sha(data)))
                     got.append(f'{j.id}: {seat}')
+
                 except OSError as e:
                     self.trouble.append(f'{f.name}: could not be read ({e.strerror or e}). It will be tried again.')
         done = {digest for _, _, digest in filed}
@@ -778,11 +793,30 @@ class Desk:
             raise Refused(why)
         with self.alone():
             self.collect([j])
+            if not j.closed and (landing := self.landing(j)):
+                raise Refused(f'A reply that may be for {j.id} is still arriving ({", ".join(landing)}). Nothing was closed. '
+                              f'Try again in about {max(self.settle, 1)} seconds.')
             if not j.closed:
                 j.note('closed', self.by, guide=g['name'], replies={s: [r['sha256'] for r in j.replies(s)] for s in j.m['seats']})
             self.holder(j)
             self.pages(self.jobs())
         return j.folder / 'CONSOLIDATION.md'
+
+    def landing(self, j):
+        """DD-4: files still settling that name this job, or that look like a reply naming no job, in a place this job's
+        replies can come to. Closing now would call that reviewer "not received" for good."""
+        out, code = [], j.code[:6].upper()
+        have = {e['sha256'] for e in j.of('returned')}
+        for f in self.settling:
+            with contextlib.suppress(OSError):
+                if sha(f.read_bytes()) in have:
+                    continue  # already filed: the same bytes, touched again
+                text = text_of(f)
+                codes = codes_in(f.name.upper()) or codes_in((text or '')[:3000]) or codes_in((text or '')[-500:])
+                if code in codes or (not codes and text is not None
+                                     and re.search(r'^[\W_]*(?:Reviewer[\W_]*:|END OF REVIEW\b)', text, re.I | re.M)):
+                    out.append(f.name)
+        return out
 
     def holder(self, j):
         c = j.of('closed')[0]

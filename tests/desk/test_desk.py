@@ -700,3 +700,68 @@ def test_a_log_entry_cannot_pull_a_file_from_outside_the_job_into_the_holder(roo
         d.close(j.id, 'GPT')
     assert not (j.folder / 'CONSOLIDATION.md').exists()
     assert any('points outside the job folder' in t for t in d.check()['trouble'])
+
+
+# ---------- Round 5 high findings DD-3 and DD-4 (Claude Code PC seat), repaired 2026-12-23 by Claude Duet
+
+def test_dd3_a_whole_reply_for_a_job_about_receipts_is_a_reply(root):
+    d = open_desk(root)
+    drop(root, title='Receipt scanner', seats='GPT, Claude')
+    d.check()
+    j = d.jobs()[0]
+    (d.returns / f'{j.id} - Receipt scanner reply - GPT.txt').write_text(reply(j.id, 'GPT', 'The scanner reads totals well.'))
+    (d.returns / f'RECEIPT {j.id} - Receipt scanner - Claude.txt').write_text(reply(j.id, 'Claude', 'Filed whole under a RECEIPT name.'))
+    got = d.check()['returned']
+    now = d.jobs()[0]
+    assert now.state('GPT')[0] == 'returned', 'a whole reply whose job is about receipts was taken for a receipt'
+    assert now.state('Claude')[0] == 'returned', 'a whole reply with the ending line is a reply, whatever its name'
+    assert len(got) == 2
+    # A real receipt is still only a receipt.
+    drop(root, title='Other song', seats='GPT')
+    d.check()
+    k = [x for x in d.jobs() if x.id != j.id][0]
+    (d.returns / f'RECEIPT {k.id} GPT.txt').write_text(f'Job: {k.id}\nReviewer: GPT\nStarted.')
+    d.check()
+    assert [x for x in d.jobs() if x.id == k.id][0].state('GPT')[0] == 'picked up'
+
+
+def test_dd3_an_unnamed_reply_with_receipt_in_its_name_is_still_pointed_out(root):
+    d = open_desk(root)
+    drop(root, title='Receipt scanner', seats='Claude')
+    d.check()
+    (root / 'Claude Box/Outbox/Receipt scanner review - Claude.txt').write_text('Reviewer: Claude\nIt works.\nEND OF REVIEW\n')
+    text = '\n'.join(d.check()['trouble'])
+    assert 'Receipt scanner review - Claude.txt' in text and 'does not say which job' in text
+
+
+def test_dd4_closing_waits_for_a_reply_that_is_still_landing(root):
+    d = open_desk(root)
+    drop(root, seats='GPT, Claude')
+    d.check()
+    j = d.jobs()[0]
+    (d.returns / 'gpt.txt').write_text(reply(j.id, 'GPT'))
+    d.check()
+    slow = Desk(root / '09 Dispatch Desk', 'Muse', settle=20)
+    late = d.returns / 'claude.txt'
+    late.write_text(reply(j.id, 'Claude', 'Just landed.'))  # written a moment ago
+    with pytest.raises(Refused, match='still arriving'):
+        slow.close(j.id, 'GPT')
+    assert not slow.jobs()[0].closed, 'nothing may be closed while a reply is landing'
+    old = late.stat().st_mtime - 30
+    os.utime(late, (old, old))  # it has sat still now
+    holder = slow.close(j.id, 'GPT').read_text()
+    assert 'Just landed.' in holder and 'Claude: not received' not in holder
+
+
+def test_dd4_a_landing_file_for_another_job_or_a_plain_note_does_not_block(root):
+    d = open_desk(root)
+    drop(root, seats='GPT')
+    d.check()
+    j = d.jobs()[0]
+    (d.returns / 'gpt.txt').write_text(reply(j.id, 'GPT'))
+    d.check()
+    slow = Desk(root / '09 Dispatch Desk', 'Muse', settle=20)
+    (d.returns / 'other.txt').write_text(reply('JOB-20261220-ABCDEF', 'GPT'))
+    (root / '07 Master Boxes/Master Hub/Outbox/note.txt').write_text('Lunch at noon.')
+    assert slow.close(j.id, 'GPT').exists()
+    assert slow.jobs()[0].closed
