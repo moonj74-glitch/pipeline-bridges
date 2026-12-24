@@ -25,7 +25,8 @@ async function packet({ title, prompt, files, date, seats, outside, lane }) {
   title = tidy(title); prompt = tidy(prompt);
   const code = await hex(new TextEncoder().encode(['desk2', title, prompt, ...files.map((f) => f.sha256).sort(), 'to', ...[...seats].sort(), `outside ${outside ? 'yes' : 'no'}`, `lane ${lane}`].join('\n')));
   const job = `JOB-${date}-${code.slice(0, 6).toUpperCase()}`;
-  const material = [...files].sort(byName).map((f) => `- ${f.name} (${f.size} bytes, check ${f.sha256.slice(0, 12)})`).join('\n') || '- None. The prompt is the whole job.';
+  const material = ([...files].sort(byName).map((f) => `- ${f.name} (${f.size} bytes, check ${f.sha256.slice(0, 12)})`).join('\n') || '- None. The prompt is the whole job.')
+    + (files.length ? `\nIn Dropbox they are in AI TESTS/09 Dispatch Desk/02 Jobs, in the folder whose name starts with ${job}, inside Material.` : ''); // DD-7
   const text = `DISPATCH DESK JOB ${job}
 Title: ${title}
 Prompt check: ${code.slice(0, 12)} / ${wordCount(prompt)} words

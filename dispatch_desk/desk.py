@@ -835,7 +835,8 @@ class Desk:
         if not j.closed and (why := j.broken()):
             raise Refused(why)
         with self.alone():
-            self.collect([j])
+            self.collect(self.jobs())  # DD-11: every job, so another job's reply is never called "no job matches"
+            j = self.job(name)
             if not j.closed and (landing := self.landing(j)):
                 raise Refused(f'A reply that may be for {j.id} is still arriving ({", ".join(landing)}). Nothing was closed. '
                               f'Try again in about {max(self.settle, 1)} seconds.')

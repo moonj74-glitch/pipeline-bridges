@@ -813,3 +813,27 @@ def test_dd9_a_folder_still_arriving_waits_until_its_list_stops_changing(root):
     assert len(slow.check()['new']) == 1
     j = slow.jobs()[0]
     assert sorted(f['name'] for f in j.m['files']) == ['one.pdf', 'two.pdf']
+
+
+def test_dd7_the_prompt_says_where_the_files_are(root):
+    d = open_desk(root)
+    drop(root, seats='GPT', files={'song.pdf': b'pretend score'})
+    d.check()
+    j = d.jobs()[0]
+    sent = next((root / '07 Master Boxes/Master Hub/Inbox').iterdir()).read_text()
+    assert f'09 Dispatch Desk/02 Jobs, in the folder whose name starts with {j.id}, inside Material' in sent
+    hits = [p for p in (root / '09 Dispatch Desk' / '02 Jobs').iterdir() if p.name.startswith(j.id)]
+    assert len(hits) == 1 and (hits[0] / 'Material' / 'song.pdf').read_bytes() == b'pretend score'
+
+
+def test_dd11_closing_one_job_never_calls_another_jobs_reply_unmatched(root):
+    d = open_desk(root)
+    drop(root, title='Job A', seats='GPT')
+    drop(root, title='Job B', seats='GPT')
+    d.check()
+    a, b = sorted(d.jobs(), key=lambda j: j.m['title'])
+    (d.returns / 'a.txt').write_text(reply(a.id, 'GPT'))
+    (d.returns / 'b.txt').write_text(reply(b.id, 'GPT'))
+    d.close(a.id, 'GPT')
+    assert not any('no job matches' in t for t in d.trouble), d.trouble
+    assert d.job(b.id).state('GPT')[0] == 'returned'

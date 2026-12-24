@@ -68,6 +68,8 @@ def words(text: str) -> int:
 def compose(job: str, code: str, title: str, prompt: str, files, sources=()) -> str:
     """files: list of {name, sha256, size}. The words are identical for every reviewer."""
     material = '\n'.join(f'- {f["name"]} ({f["size"]} bytes, check {f["sha256"][:12]})' for f in files) or '- None. The prompt is the whole job.'
+    if files:  # DD-7 (Round 5): say where the files are, not only their names
+        material += f'\nIn Dropbox they are in AI TESTS/09 Dispatch Desk/02 Jobs, in the folder whose name starts with {job}, inside Material.'
     if sources:
         material += '\n\nFROZEN CODE. Review these exact commits, not whatever is newest:\n' + '\n'.join(f'- {s}' for s in sources)
     return f'''DISPATCH DESK JOB {job}
