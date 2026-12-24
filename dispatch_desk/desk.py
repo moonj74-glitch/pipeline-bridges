@@ -27,6 +27,7 @@ PLAIN = {'.txt', '.md', '.markdown', '.text'}
 READABLE = PLAIN | {'.docx', '.html', '.htm', '.json', '.csv'}
 MAX_FILE = 100 * 1024 * 1024
 MAX_TEXT = 8 * 1024 * 1024
+WATCH = '.drop-watch.json'  # what 01 Drop held at the last check, and which loose prompts made jobs
 SETTLE = 20  # seconds a file must sit still, so a half-synced file is not picked up
 DEFAULT_LANE = 'Master Hub'
 OURS = 'Written by the Dispatch Desk. Changes made here are replaced at the next check.'
@@ -391,10 +392,13 @@ class Desk:
             self.pages(jobs)
         return {'new': new, 'returned': got, 'trouble': list(self.trouble)}
 
-    def groups(self):
+    def groups(self, used=None):
         """Files dropped together. A folder is one drop. Loose files that share a DESK- code are one drop.
-        Otherwise one prompt with files beside it is one drop, and several lone prompts are separate drops."""
+        Otherwise one prompt with files beside it is one drop, and several lone prompts are separate drops.
+        Gives (name, loose, files): loose is True for a drop made of loose files around a loose prompt.
+        A loose prompt that already made a job is left out, so it is never sent again with a new file (DD-6)."""
         found, loose, coded = [], [], {}
+        used = used or {}
         for f in sorted(self.drop.iterdir()):
             if f.name.startswith(('.', '~$')):
                 continue
@@ -406,31 +410,70 @@ class Desk:
                 coded.setdefault(m[1], []).append(f)
             else:
                 loose.append(f)
-        found += [(f'DESK-{c}', fs) for c, fs in coded.items()]
+        found = [(n, False, fs) for n, fs in found] + [(f'DESK-{c}', False, fs) for c, fs in coded.items()]
+        spent = [f for f in loose if f.suffix.lower() in PLAIN and self.used_prompt(f, used)]
+        loose = [f for f in loose if f not in spent]
         prompts = [f for f in loose if f.suffix.lower() in PLAIN]
-        if len(prompts) == len(loose):
-            found += [(f.stem, [f]) for f in prompts]
+        if spent and loose and not prompts:
+            self.trouble.append(', '.join(f.name for f in loose) + ': the only prompt beside this ('
+                                + ', '.join(f.name for f in spent) + ') already made a job, so it was not sent again. '
+                                'Add a new prompt, or put this in a folder with its own prompt.')
+        elif len(prompts) == len(loose):
+            found += [(f.stem, True, [f]) for f in prompts]
         elif len(prompts) == 1:
-            found.append((prompts[0].stem, loose))
+            found.append((prompts[0].stem, True, loose))
         elif not prompts:
             self.trouble.append(', '.join(f.name for f in loose) + ': there is no prompt with this. Add a text file that says what the job is.')
         else:
             self.trouble.append('Several prompts and other files are loose in 01 Drop. Put each job in its own folder.')
-        return [(n, fs) for n, fs in found if fs]
+        return [(n, lo, fs) for n, lo, fs in found if fs]
+
+    # ---------- what 01 Drop looked like last time (DD-6, DD-9)
+
+    def watch(self):
+        try:
+            w = json.loads((self.folder / WATCH).read_text(encoding='utf-8'))
+            return {'lists': dict(w.get('lists') or {}), 'used': dict(w.get('used') or {})}
+        except (OSError, ValueError, AttributeError):
+            return {'lists': {}, 'used': {}}
+
+    def used_prompt(self, f, used):
+        """A loose prompt that has already made a job is never paired with a new file (DD-6)."""
+        with contextlib.suppress(OSError):
+            return used.get(f.name) == sha(f.read_bytes())
+        return False
 
     def take_in(self):
         made = []
         have = {j.code: j for j in self.jobs()}
-        for name, files in self.groups():
+        w = self.watch()
+        lists, used = {}, dict(w['used'])
+        for name, loose, files in self.groups(w['used']):
             try:
                 if not all(self.still(f) for f in files):
+                    continue
+                # DD-9: a folder still syncing can look settled file by file, because Dropbox keeps each file's own
+                # time. A drop starts only when its list of files has not changed for the settle time.
+                sig = sha(json.dumps(sorted((f.relative_to(self.drop).as_posix(), f.stat().st_size, int(f.stat().st_mtime))
+                                            for f in files)).encode())
+                was = w['lists'].get(name)
+                lists[name] = was if was and was.get('sig') == sig else {'sig': sig, 'since': time.time()}
+                if time.time() - lists[name]['since'] < self.settle:
                     continue
                 job = self.start(name, files, have)
                 if job:
                     have[job.code] = job
                     made.append(job.id)
+                if loose:  # this loose prompt has now made its job (or it already had one)
+                    for f in files:
+                        if f.suffix.lower() in PLAIN:
+                            used[f.name] = sha(f.read_bytes())
             except (Refused, OSError, ValueError, KeyError) as e:  # same as jobs(): one bad job never stops the check
                 self.trouble.append(f'{name}: {e}')
+        here = {f.name for f in self.drop.iterdir()} if self.drop.is_dir() else set()
+        keep = {'lists': lists, 'used': {n: h for n, h in used.items() if n in here}}
+        if keep != w:
+            write_page(self.folder / WATCH, json.dumps(keep, indent=1, sort_keys=True) + '\n')
         return made
 
     def start(self, name, files, have):
@@ -868,11 +911,12 @@ class Desk:
             for s in j.m['seats']:
                 for r in j.replies(s):
                     for q in r['questions']:
-                        if any(same(q, d['question']) for d in answered):
-                            continue
+                        if any(identical(q, d['question']) for d in answered):
+                            continue  # DD-5: only the very same question counts as answered
                         hit = next((o for o in open_ if same(q, o['question'])), None)
                         if hit is None:
-                            hit = {'question': q, 'from': []}
+                            near = next((d for d in reversed(answered) if same(q, d['question'])), None)
+                            hit = {'question': q, 'from': [], 'maybe': near}
                             open_.append(hit)
                         if (who := f'{s}, {j.id}') not in hit['from']:
                             hit['from'].append(who)
@@ -907,7 +951,9 @@ class Desk:
             out.append('No jobs yet. Put a prompt in 01 Drop.')
         write_page(self.folder / 'DESK STATUS.md', '\n'.join([*out, '', OURS, '']))
         q = ['# Questions and decisions', '', '## Waiting for Jason', '']
-        q += [f'{i}. {a["question"]}\n   Asked by {"; ".join(a["from"])}' for i, a in enumerate(asks, 1)] or ['Nothing is waiting.']
+        q += [f'{i}. {a["question"]}\n   Asked by {"; ".join(a["from"])}'
+              + (f'\n   Maybe answered already: "{a["maybe"]["question"]}" was answered "{a["maybe"]["answer"]}". Check it is the same question.'
+                 if a.get('maybe') else '') for i, a in enumerate(asks, 1)] or ['Nothing is waiting.']
         q += ['', '## Decided', '']
         kept = []
         for d in reversed(self.decisions()):
@@ -957,14 +1003,29 @@ def fence(text):
     return f'{ticks}text\n{text.rstrip()}\n{ticks}'
 
 
+def identical(a, b):
+    """The same words, ignoring case, punctuation and spacing. Only this hides a question as already answered."""
+    return plain_words(a) == plain_words(b)
+
+
 def plain_words(text):
     return re.findall(r'\w+', text.casefold())
 
 
+COUNTING = set('zero one two three four five six seven eight nine ten eleven twelve first second third fourth fifth sixth '
+               'seventh eighth ninth tenth eleventh twelfth last final next previous opening closing'.split())
+
+
+def counting(words):
+    """Numbers and number words (second, third, last...) in order: "the second verse" is not "the third verse"."""
+    return [w for w in words if any(c.isdigit() for c in w) or w in COUNTING]
+
+
 def same(a, b):
-    """Two ways of asking one thing. Different numbers or names of versions are different questions."""
+    """Two ways of asking one thing. Different numbers, number words or names of versions are different questions.
+    DD-5 (Round 5): "second verse" and "third verse" were taken for one question."""
     x, y = plain_words(a), plain_words(b)
-    if [w for w in x if any(c.isdigit() for c in w)] != [w for w in y if any(c.isdigit() for c in w)]:
+    if counting(x) != counting(y):
         return False
     if ('not' in x) != ('not' in y):
         return False

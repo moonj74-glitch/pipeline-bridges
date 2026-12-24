@@ -6,7 +6,7 @@ It is free. It never calls an AI service, never spends, never runs on its own, a
 
 ## For Jason
 
-1. Put a prompt in **01 Drop**: a text file, or a folder holding `Prompt.txt` and the files to review. The phone page does this for you and copies the prompt for reviewers that need a paste.
+1. Put a prompt in **01 Drop**: a text file, or a folder holding `Prompt.txt` and the files to review. The phone page does this for you and copies the prompt for reviewers that need a paste. A drop starts once its list of files has stood still for the settle time (20 seconds), so a folder still syncing is not sent half done. A loose prompt that has made its job is never sent again with a new loose file. The desk keeps both facts in `09 Dispatch Desk/.drop-watch.json`.
 2. Read **DESK STATUS**. It says what needs you, or that nothing does.
 3. Say DONE and name the Guide.
 

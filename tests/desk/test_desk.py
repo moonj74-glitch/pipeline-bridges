@@ -765,3 +765,51 @@ def test_dd4_a_landing_file_for_another_job_or_a_plain_note_does_not_block(root)
     (root / '07 Master Boxes/Master Hub/Outbox/note.txt').write_text('Lunch at noon.')
     assert slow.close(j.id, 'GPT').exists()
     assert slow.jobs()[0].closed
+
+
+# ---------- Round 5 mediums DD-5, DD-6, DD-9 (Claude Code PC seat), repaired 2026-12-23 by Claude Duet
+
+def test_dd5_a_question_about_another_verse_is_not_hidden_as_answered(root):
+    d = open_desk(root)
+    drop(root, seats='GPT, Claude')
+    d.check()
+    j = d.jobs()[0]
+    d.decide('Should the second verse keep the line about the river?', 'Yes', 'Jason in chat')
+    (d.returns / '1.txt').write_text(reply(j.id, 'GPT', 'QUESTION FOR JASON: Should the third verse keep the line about the river?'))
+    (d.returns / '2.txt').write_text(reply(j.id, 'Claude', 'QUESTION FOR JASON: Should the second verse keep the line about the rivers?'))
+    d.check()
+    asked = [q['question'] for q in d.questions(d.jobs())]
+    assert 'Should the third verse keep the line about the river?' in asked, 'a different verse was hidden as answered'
+    page = (d.folder / 'QUESTIONS AND DECISIONS.md').read_text()
+    assert 'Maybe answered already' in page
+
+
+def test_dd6_a_loose_prompt_that_made_a_job_is_never_sent_again_with_a_new_file(root):
+    d = open_desk(root)
+    p = d.drop / 'Prompt.txt'
+    p.write_text('Title: Old one\nReviewers: GPT\nDate: 2026-12-20\n--- PROMPT ---\nCheck the chorus.\n', encoding='utf-8')
+    assert len(d.check()['new']) == 1
+    (d.drop / 'new song.pdf').write_bytes(b'a new file for some other job')
+    r = d.check()
+    assert not r['new'], 'the old prompt was sent again with the new file'
+    assert any('already made a job' in t for t in r['trouble'])
+    assert len(d.jobs()) == 1
+
+
+def test_dd9_a_folder_still_arriving_waits_until_its_list_stops_changing(root):
+    drop(root, title='Syncing', seats='GPT', files={'one.pdf': b'first file'})
+    slow = Desk(root / '09 Dispatch Desk', 'Muse', settle=20)
+    folder = slow.drop / 'Syncing'
+    old = folder.stat().st_mtime - 3600
+    for f in folder.iterdir():
+        os.utime(f, (old, old))  # Dropbox keeps each file's own time, so every file looks settled
+    assert not slow.check()['new'], 'a folder seen for the first time must not start at once'
+    (folder / 'two.pdf').write_bytes(b'second file, still arriving')
+    os.utime(folder / 'two.pdf', (old, old))
+    assert not slow.check()['new'], 'the list changed, so it waits again'
+    w = json.loads((slow.folder / '.drop-watch.json').read_text())
+    w['lists']['Syncing']['since'] -= 30  # the list has now stood still for the settle time
+    (slow.folder / '.drop-watch.json').write_text(json.dumps(w))
+    assert len(slow.check()['new']) == 1
+    j = slow.jobs()[0]
+    assert sorted(f['name'] for f in j.m['files']) == ['one.pdf', 'two.pdf']
