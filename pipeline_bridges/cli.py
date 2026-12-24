@@ -9,6 +9,7 @@ import sys
 from .adapters import TOOL_NAMES, ToolError, ToolOptions, execute_tool
 from .job import JobStore, create_job, utc_now
 from .lipsync import execute_cut, plan_cut
+from .motion import check_plan
 from .paths import exclusive_write_text
 from .preflight import STAGES, preflight_job, read_job_raw
 from .timeline import execute_timeline, plan_timeline
@@ -157,6 +158,14 @@ def _timeline(args: argparse.Namespace) -> dict:
     }
 
 
+def _motion_check(args: argparse.Namespace) -> dict:
+    with open(args.plan, encoding="utf-8") as f:
+        plan = json.load(f)
+    report = check_plan(plan, verify_sources=not args.skip_source_hashes)
+    report["status"] = "ok" if report["ok"] else "failed"
+    return report
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pipeline-bridges",
@@ -253,6 +262,12 @@ def build_parser() -> argparse.ArgumentParser:
     cut.add_argument("--job", required=True)
     cut.add_argument("--run", action="store_true", help="Create the new cutter directory, clips, and queue after preflight")
     cut.set_defaults(handler=_lipsync_cut)
+
+    motion = commands.add_parser("motion-check", help="Read-only check of a real-motion plan (I2 rules, frame timebase, source hashes)")
+    motion.add_argument("--plan", required=True)
+    motion.add_argument("--skip-source-hashes", action="store_true",
+                        help="Check the plan only; do not read the source files")
+    motion.set_defaults(handler=_motion_check)
 
     run = commands.add_parser("run", help="Plan, preview, or explicitly run one tool through job.json")
     run.add_argument("--tool", choices=TOOL_NAMES, required=True)
