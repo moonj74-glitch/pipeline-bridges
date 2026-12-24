@@ -1,0 +1,51 @@
+"""The one launcher: money needs Jason's yes, and each tool gets its own setup. Nothing real is started."""
+import json
+
+import pytest
+
+from pipeline_bridges import suite
+
+
+@pytest.fixture
+def started(monkeypatch):
+    calls = []
+    monkeypatch.setattr(suite.subprocess, "run", lambda argv, env: calls.append((argv, env)) or type("R", (), {"returncode": 7}))
+    return calls
+
+
+@pytest.mark.parametrize("line", [
+    "shotlist make song.txt", "shotlist make check", "shotlist", "draft-stills --shotlist a --output b --run",
+    "draft-stills --shotlist a --output b --ru", "animator direction --brief a --output b --run", "plaud",
+    "bridges run --tool shotlist --job a --run --approve-spend",
+    "plaud --retry-failed", "pitch-kit build", "archive-index", "manuscript-review smoke", "manuscript-review watch"])
+def test_a_paid_command_waits_for_jason(started, line):
+    assert suite.main(line.split()) == 3 and not started
+    name, *rest = line.split()
+    assert suite.main([name, suite.YES, *rest]) == 7
+    assert suite.YES not in started[0][0]
+
+
+@pytest.mark.parametrize("line", [
+    "shotlist make song.txt --dry-run", "shotlist check a.json", "shotlist make --help", "draft-stills --shotlist a --output b",
+    "plaud --dry-run", "pitch-kit render", "manuscript-review status", "qc scan --folder a", "recordings add --db a --audio b --run"])
+def test_free_commands_start_and_pass_the_exit_code_back(started, line):
+    assert suite.main(line.split()) == 7
+    assert started[0][0][-len(line.split()) + 1:] == line.split()[1:]
+
+
+def test_speech_tools_get_the_shared_transcriber(started):
+    suite.main(["recordings", "stats"])
+    suite.main(["draft-stills"])
+    suite.main(["qc", "scan"])
+    assert [str(suite.SPEECH) in env["PYTHONPATH"] for _argv, env in started] == [True, True, False]
+
+
+def test_a_word_export_uses_the_python_that_can_write_word_files(started):
+    suite.main(["recordings", "export", "--fmt", "docx"])
+    assert started[0][0][0] == suite.sys.executable
+
+
+def test_the_list_is_readable_by_a_program(capsys):
+    assert suite.main(["list", "--json"]) == 0
+    assert {r["tool"] for r in json.loads(capsys.readouterr().out)} == set(suite.TOOLS)
+    assert suite.main(["nothing"]) == 2
