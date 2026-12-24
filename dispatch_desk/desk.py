@@ -726,6 +726,8 @@ class Desk:
         doubt = ''
         if inside and outside and inside is not outside:
             doubt = f'The reply says {inside["name"]} but the file name says {outside["name"]}.'
+        elif inside and len(users) == 1 and users[0] != inside['name']:  # DD-10: e.g. Claude Code signing "Claude"
+            doubt = f'The reply says {inside["name"]} but it was found in the folder {users[0]} uses.'
         return seat['name'], doubt
 
     def file_reply(self, j, seat, f, data, text, doubt):

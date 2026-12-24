@@ -837,3 +837,15 @@ def test_dd11_closing_one_job_never_calls_another_jobs_reply_unmatched(root):
     d.close(a.id, 'GPT')
     assert not any('no job matches' in t for t in d.trouble), d.trouble
     assert d.job(b.id).state('GPT')[0] == 'returned'
+
+
+def test_dd10_a_reply_signed_by_another_seat_than_its_folder_is_flagged(root):
+    d = open_desk(root)
+    drop(root, seats='Claude, Claude Code')
+    d.check()
+    j = d.jobs()[0]
+    (j.folder / 'Claude Code').mkdir(exist_ok=True)
+    (j.folder / 'Claude Code' / 'answer.txt').write_text(reply(j.id, 'Claude'))  # Claude Code signed it "Claude"
+    d.check()
+    r = d.jobs()[0].replies('Claude')
+    assert r and r[0]['shape'] == 'look' and 'found in the folder Claude Code uses' in r[0]['why'], r
