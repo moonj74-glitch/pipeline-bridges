@@ -34,4 +34,6 @@ ok(/at: Date\.now\(\)/.test(src), 'DD-2: each saved reply carries the time it wa
 // Old replies with no time: this tab's copy wins, as before.
 const x = [job('JOB-20261220-EEEEEE', 5, { Qwen: { text: 'mine', shape: 'whole', sent: false } })], y = [job('JOB-20261220-EEEEEE', 5, { Qwen: { text: 'theirs', shape: 'whole', sent: false } })];
 ok(merge(x, y)[0].replies.Qwen.text === 'mine', 'Replies from before this change behave as before');
+// DD-8: after a reload, making the same job again gives the files back instead of going round in a circle.
+ok(/picked\.set\(old\.job, files\)/.test(src), 'DD-8: the same job made again after a reload takes the files back');
 console.log(bad ? `FAILED ${bad}` : 'ALL PASSED'); process.exit(bad ? 1 : 0);

@@ -133,7 +133,11 @@ if (typeof document !== 'undefined') (() => {
       const t = new Date(), date = `${t.getFullYear()}${String(t.getMonth() + 1).padStart(2, '0')}${String(t.getDate()).padStart(2, '0')}`;
       const p = await packet({ title: $('title').value, prompt: $('prompt').value, files: info, date, seats, outside, lane: $('lane').value });
       const old = merge(jobs, read()).find((j) => j.code === p.code);
-      if (old) { jobs = merge(jobs, read()); draw(); say('You already made this exact job. It is at the top.'); return; }
+      if (old) { // DD-8: after a reload the phone no longer holds the files; making the same job again gives them back
+        jobs = merge(jobs, read()); picked.set(old.job, files); draw();
+        say(files.length ? 'You already made this exact job, so these files were added back to it. Send it to Dropbox now.' : 'You already made this exact job. It is at the top.');
+        return;
+      }
       const j = { ...p, date, lane: $('lane').value, due: $('due').value, outside, seats, files: info, made: Date.now(), sent: false, replies: {} };
       dropped.delete(j.job);
       jobs.push(j); picked.set(j.job, files); save(); draw();
