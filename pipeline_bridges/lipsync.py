@@ -23,7 +23,8 @@ from .timeutils import parse_lrc, parse_time
 QUEUE_SCHEMA = "aaa-lipsync-queue-v1"
 MOUTH_SHAPES = ("A", "B", "C", "D", "E", "F", "G", "H", "X")
 SAMPLE_RATE = 48000
-DEFAULT_FFMPEG = Path(r"C:\Users\jason\scoop\apps\ffmpeg-shared\9.0.2\bin\ffmpeg.exe")
+# resolved, because "current" is a link to the installed version and links are refused
+DEFAULT_FFMPEG = Path(r"C:\Users\jason\scoop\apps\ffmpeg-shared\current\bin\ffmpeg.exe").resolve()
 
 
 def _input(job: dict, key: str) -> tuple[Path, dict]:
