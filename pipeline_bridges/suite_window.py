@@ -30,6 +30,10 @@ LYRICS, SOUND, WAV = "*.txt *.docx *.md *.lrc", "*.wav *.mp3 *.m4a *.flac", "*.w
 # Fields: (name, label, kind, filter or choices or the usual answer). Kinds: file, folder, text, choice. "?" after a name = may be empty.
 # Words in {} are filled from the fields; {out} is a new results folder; saves = where a tool puts its own. A list inside is left out when its field is empty.
 # start = a program with its own window or page. go = a free run. paid = the same tool, after a yes.
+CHECKS = ["P28 e-book note links", "P30 e-book accessibility", "P29 store listing", "P24 leftover labels in a manuscript",
+          "P25 Bible quotes in a manuscript", "P26 quotes that may need permission", "P33 fonts",
+          "P23 fake-motion flags in notes", "P31 release codes", "P13 prompt labels", "P14 filing"]
+
 TOOLS = [
     ("RECORDINGS", [
         dict(tool="recordings", title="Plaud recordings", does="Your Plaud recordings and their text, in a page. Search, name the speakers, save as Word.",
@@ -93,6 +97,9 @@ TOOLS = [
              fields=[("export", "The export from the iPhone", "file", "*.zip *.xml")], go=["{export}", "--out", "{out}\\Health page.html"]),
         dict(tool="status-board", title="Status board", does="One page from the notes and results in a folder.",
              fields=[("notes", "The folder", "folder", str(SHARED))], go=["build", "--roots", "{notes}", "--out", "{out}\\Status board.html"]),
+        dict(tool="check", title="Small checks", does="Eleven quick checks that need only a file or a folder. They read, and change nothing.",
+             fields=[("check", "Which check", "choice", CHECKS), ("look", "The file (or type a folder)", "file", "*.*")],
+             go=["{check}", "{look}"]),
         dict(tool="drift", title="Find copies and dead links", does="Lists files that are the same and notes that point nowhere. It changes nothing.",
              fields=[("look", "The folder", "folder", "")], go=["scan", "--roots", "{look}", "--out", "{out}\\Copies and links.md"]),
         dict(tool="dispatch-desk", title="Dispatch Desk", does="One prompt to several AIs. This shows each reviewer and how a job reaches them.",

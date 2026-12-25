@@ -2,6 +2,7 @@
 
     py -m pipeline_bridges.suite list [--json]
     py -m pipeline_bridges.suite <tool> [the tool's own arguments]
+    py -m pipeline_bridges.suite check [P12 [its own arguments]]     the small checking programs in Dropbox
     py -m pipeline_bridges.suite window        the same tools with buttons, for Jason
 
 It finds the tool, gives it the right Python and the shared transcriber, and passes back its output and exit code.
@@ -10,6 +11,7 @@ Jason has approved himself. Your own folder stays the working folder. Claude Cod
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import webbrowser
@@ -19,6 +21,7 @@ HOME = Path(r"C:\Users\jason")
 ROOT = Path(os.environ.get("AAA_TOOLS_ROOT") or HOME / "api-programs")
 SPEECH = ROOT / "local-tape-transcriber"
 YES = "--jason-said-yes"
+SURGE = HOME / "Dropbox" / "AAA - Music Videos" / "AI TESTS" / "16 Claude Surge 2"
 CREATIVE_PYTHON = HOME / "WanGP" / "environments" / "1e98bb6cb4e24b9f94e9c658cb6a7208" / "Scripts" / "python.exe"
 
 # name: (folder, module or script, what it does, which arguments keep a paid tool free)
@@ -95,6 +98,20 @@ def command(name: str, args: list) -> tuple:
     return [python, "-m", entry, *args], env
 
 
+def checks() -> dict:
+    """The small checking programs, newest version of each: P12 -> (its script, its name)."""
+    found = {}
+    for folder in SURGE.glob("PROGRAM P*") if SURGE.is_dir() else ():
+        number = re.match(r"PROGRAM (P\d+|PACKAGER-01) - ", folder.name)
+        scripts = [p for p in folder.glob("*.py") if not re.match(r"(test|make|mutation|sample|crosscheck|synthetic)_", p.name)]
+        if number and len(scripts) == 1:
+            version = re.search(r"\bv(\d+(?:\.\d+)*)", folder.name)
+            rank = [int(n) for n in version[1].split(".")] if version else [1]
+            if number[1] not in found or rank > found[number[1]][0]:
+                found[number[1]] = (rank, scripts[0], folder.name.split(" - ")[1])
+    return {n: found[n][1:] for n in sorted(found)}
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help"):
@@ -112,6 +129,16 @@ def main(argv=None) -> int:
     if name == "window":
         from .suite_window import run
         return run()
+    if name == "check":
+        known = checks()
+        if not args:
+            print("\n".join(f"{n:13}{row[1]}" for n, row in known.items()) or f"None found in {SURGE}")
+            return 0
+        number = args[0].split(" ")[0].upper()  # the window sends "P12 Listening ZIP Check"
+        if number not in known:
+            print(f"No check is called {args[0]}. See: py -m pipeline_bridges.suite check", file=sys.stderr)
+            return 2
+        return subprocess.run([sys.executable, "-B", str(known[number][0]), *args[1:]], env=dict(os.environ)).returncode
     if name not in TOOLS:
         print(f"No tool is called {name}. See: py -m pipeline_bridges.suite list", file=sys.stderr)
         return 2
