@@ -849,3 +849,24 @@ def test_dd10_a_reply_signed_by_another_seat_than_its_folder_is_flagged(root):
     d.check()
     r = d.jobs()[0].replies('Claude')
     assert r and r[0]['shape'] == 'look' and 'found in the folder Claude Code uses' in r[0]['why'], r
+
+
+def test_questions_that_are_only_alike_are_both_shown_and_no_decision_hides_another(root):
+    d = open_desk(root)
+    drop(root, seats='GPT, Claude, Muse')
+    d.check()
+    j = d.jobs()[0]
+    red, blue = (f'Should we use the {c} cover for the first book?' for c in ('red', 'blue'))
+    (d.returns / '1.txt').write_text(reply(j.id, 'GPT', f'QUESTION FOR JASON: {red}'))
+    (d.returns / '2.txt').write_text(reply(j.id, 'Claude', f'QUESTION FOR JASON: {blue}'))
+    (d.returns / '3.txt').write_text(reply(j.id, 'Muse', f'QUESTION FOR JASON: {red.upper()}'))
+    d.check()
+    asked = {q['question'].casefold(): len(q['from']) for q in d.questions(d.jobs())}
+    assert asked == {red.casefold(): 2, blue.casefold(): 1}
+    page = (d.folder / 'QUESTIONS AND DECISIONS.md').read_text()
+    assert 'Much like number 1' in page
+    d.decide(red, 'No', 'Jason in chat')
+    d.decide(blue, 'Yes', 'Jason in chat')
+    d.check()
+    decided = (d.folder / 'QUESTIONS AND DECISIONS.md').read_text().split('## Decided')[1].casefold()
+    assert red.casefold() in decided and blue.casefold() in decided

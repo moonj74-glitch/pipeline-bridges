@@ -908,7 +908,9 @@ class Desk:
         return d
 
     def questions(self, jobs):
-        """Each open question once, however many reviewers asked it, and never one Jason has answered."""
+        """Each open question once, however many reviewers asked it, and never one Jason has answered. Only the same words
+        are one question: "the red cover" and "the blue cover", or "before" and "after", are alike but not the same, so
+        both are shown, and a likely repeat only gets a pointer to the first."""
         answered, open_ = self.decisions(), []
         for j in jobs:
             for s in j.m['seats']:
@@ -916,10 +918,11 @@ class Desk:
                     for q in r['questions']:
                         if any(identical(q, d['question']) for d in answered):
                             continue  # DD-5: only the very same question counts as answered
-                        hit = next((o for o in open_ if same(q, o['question'])), None)
+                        hit = next((o for o in open_ if identical(q, o['question'])), None)
                         if hit is None:
                             near = next((d for d in reversed(answered) if same(q, d['question'])), None)
-                            hit = {'question': q, 'from': [], 'maybe': near}
+                            like = next((i for i, o in enumerate(open_, 1) if same(q, o['question'])), None)
+                            hit = {'question': q, 'from': [], 'maybe': near, 'like': like}
                             open_.append(hit)
                         if (who := f'{s}, {j.id}') not in hit['from']:
                             hit['from'].append(who)
@@ -956,11 +959,12 @@ class Desk:
         q = ['# Questions and decisions', '', '## Waiting for Jason', '']
         q += [f'{i}. {a["question"]}\n   Asked by {"; ".join(a["from"])}'
               + (f'\n   Maybe answered already: "{a["maybe"]["question"]}" was answered "{a["maybe"]["answer"]}". Check it is the same question.'
-                 if a.get('maybe') else '') for i, a in enumerate(asks, 1)] or ['Nothing is waiting.']
+                 if a.get('maybe') else '')
+              + (f'\n   Much like number {a["like"]}. Check whether one answer covers both.' if a.get('like') else '') for i, a in enumerate(asks, 1)] or ['Nothing is waiting.']
         q += ['', '## Decided', '']
         kept = []
         for d in reversed(self.decisions()):
-            if not any(same(d['question'], k['question']) for k in kept):
+            if not any(identical(d['question'], k['question']) for k in kept):  # a decision never hides a different one
                 kept.append(d)
         q += [f'- {d["question"]}\n  **{d["answer"]}**\n  {local(d["at"])}. {d["source"]}' for d in kept] or ['None recorded here yet.']
         write_page(self.folder / 'QUESTIONS AND DECISIONS.md', '\n'.join([*q, '', OURS, '']))
