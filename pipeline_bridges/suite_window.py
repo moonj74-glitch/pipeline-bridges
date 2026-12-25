@@ -23,8 +23,11 @@ from . import suite
 RESULTS = suite.HOME / "Documents" / "Jason's Tools Results"
 SHARED = suite.HOME / "Dropbox" / "AAA - Music Videos" / "AI TESTS"
 PLAUD = suite.HOME / "Plaud Recordings"
-EFFECTS = ["reverb", "eq", "compressor", "loudness-maximizer", "gate", "delay", "chorus", "flanger", "phaser", "tremolo",
+EFFECTS = ["reverb", "eq warmer", "eq brighter", "eq clearer voice", "compressor", "loudness-maximizer", "gate", "delay", "chorus", "flanger", "phaser", "tremolo",
            "vibrato", "drive", "bass-enhancer", "harmonic-maximizer", "sonic-maximizer"]
+# The equalizer changes nothing until it is told what to do, so it has three ready settings.
+MEANS = {"eq warmer": ["eq", "lowGainDb=4", "highGainDb=-2"], "eq brighter": ["eq", "lowGainDb=-1", "highGainDb=4"],
+         "eq clearer voice": ["eq", "lowGainDb=-4", "midFreqHz=3000", "midGainDb=3"]}
 LYRICS, SOUND, WAV = "*.txt *.docx *.md *.lrc", "*.wav *.mp3 *.m4a *.flac", "*.wav"
 
 # Fields: (name, label, kind, filter or choices or the usual answer). Kinds: file, folder, text, choice. "?" after a name = may be empty.
@@ -67,7 +70,7 @@ TOOLS = [
              fields=[("queue", "The queue file", "file", "*.json")], go=["{queue}", "--dry-run"]),
         dict(tool="effects", title="Sound effect", does="Puts one effect on a WAV file and saves a new one.",
              fields=[("sound", "The WAV file", "file", WAV), ("effect", "The effect", "choice", EFFECTS)],
-             go=["{sound}", "{out}\\With {effect}.wav", "{effect}"]),
+             go=["{sound}", "{out}\\With {effect}.wav", "{effect}"], means=MEANS),
         dict(tool="local-studio", title="Title card", does="A four second silent title for a video, up to 28 letters.",
              fields=[("words", "The words", "text", "")], go=["title", "{words}"], saves=str(suite.HOME / "Creative Tools" / "AAA Local Studio 02")),
         dict(tool="bridges", title="Look at a song's job file", does="Shows where one song stands in the video steps.",
@@ -120,6 +123,22 @@ def fill(template, values: dict) -> list:
                 part = part.replace("{" + name + "}", value)
             words.append(part)
     return words
+
+
+def meant(words: list, means: dict) -> list:
+    """A ready setting from a list of choices, put into the tool's own words."""
+    return [w for word in words for w in means.get(word, [word])]
+
+
+def ending(code: int, words: str, stopped: bool) -> str:
+    """What to tell Jason when a tool ends. A crash and a tool with something to report both end with code 1."""
+    if stopped:
+        return "Stopped. Anything it had begun may be unfinished."
+    if code == 0:
+        return "Finished."
+    if code == 1 and "Traceback (most recent call last)" not in words:
+        return "Finished. Read what it says below."
+    return f"It did not work (code {code}). The reason is at the end of what it says below."
 
 
 def missing(fields, values: dict) -> list:
@@ -181,7 +200,7 @@ def open_program(job: dict) -> str:
 
 class Window:
     def __init__(self, root: tk.Tk):
-        self.root, self.child, self.job, self.out = root, None, None, None
+        self.root, self.child, self.job, self.out, self.stopped = root, None, None, None, False
         self.todo = queue.Queue()  # only the window's own thread may touch the window
         root.after(50, self.catch_up)
         root.title("Jason's Tools")
@@ -310,7 +329,8 @@ class Window:
         for b in self.buttons:
             b["state"] = "disabled"
         self.stop["state"] = "normal"
-        self.child = begin(line(self.job["tool"], fill(template, values), paid), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        self.stopped = False
+        self.child = begin(line(self.job["tool"], meant(fill(template, values), self.job.get("means", {})), paid), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
         threading.Thread(target=self.listen, args=(self.child,), daemon=True).start()
 
@@ -331,7 +351,7 @@ class Window:
                 pass
         if self.out and self.out.is_dir() and any(self.out.iterdir()):
             self.results["state"] = "normal"
-        self.state["text"] = "Finished." if code == 0 else "Finished. Read what it says below." if code == 1 else f"It stopped (code {code}). What it says is below."
+        self.state["text"] = ending(code, self.text.get("1.0", "end"), self.stopped)
 
     def write(self, words, clear=False):
         self.text["state"] = "normal"
@@ -343,6 +363,7 @@ class Window:
 
     def halt(self):  # the tool runs under the launcher, so stop both
         if self.child:
+            self.stopped = True
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.child.pid)], capture_output=True,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 

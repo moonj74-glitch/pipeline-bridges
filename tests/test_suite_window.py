@@ -51,3 +51,20 @@ def test_the_newest_version_of_a_small_check_is_the_one_used(tmp_path, monkeypat
     assert suite.main(["check", "P09 Pick Board", "a b"]) == 0
     assert "new ['a b']" in capfd.readouterr().out
     assert suite.main(["check", "P99"]) == 2
+
+
+def test_every_effect_gets_words_the_tool_knows():
+    job = next(j for j in JOBS if j["tool" if "tool" in j else "title"] == "effects")
+    choices = job["fields"][1][3]
+    assert "eq" not in choices and set(window.MEANS) <= set(choices)  # the equalizer alone changes nothing
+    words = window.meant(window.fill(job["go"], {"sound": "a.wav", "effect": "eq warmer", "out": "C:\\out"}), job["means"])
+    assert words == ["a.wav", "C:\\out\\With eq warmer.wav", "eq", "lowGainDb=4", "highGainDb=-2"]
+    assert window.meant(["a.wav", "b.wav", "reverb"], job["means"]) == ["a.wav", "b.wav", "reverb"]
+
+
+def test_the_ending_is_told_as_it_was():
+    assert window.ending(0, "", False) == "Finished."
+    assert window.ending(1, "2 videos are too loud", False) == "Finished. Read what it says below."
+    assert "did not work" in window.ending(1, "Traceback (most recent call last):\n  File", False)
+    assert "did not work (code 2)" in window.ending(2, "no such file", False)
+    assert window.ending(1, "", True).startswith("Stopped.")
