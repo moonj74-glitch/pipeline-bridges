@@ -137,7 +137,7 @@ def ending(code: int, words: str, stopped: bool) -> str:
     if code == 0:
         return "Finished."
     if code == 1 and "Traceback (most recent call last)" not in words:
-        return "Finished. Read what it says below."
+        return "It has ended. Read what it says below: it found something, or it could not do it."
     return f"It did not work (code {code}). The reason is at the end of what it says below."
 
 

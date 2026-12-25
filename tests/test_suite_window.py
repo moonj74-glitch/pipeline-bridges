@@ -64,7 +64,8 @@ def test_every_effect_gets_words_the_tool_knows():
 
 def test_the_ending_is_told_as_it_was():
     assert window.ending(0, "", False) == "Finished."
-    assert window.ending(1, "2 videos are too loud", False) == "Finished. Read what it says below."
+    for words in ("2 videos are too loud", "no such file"):  # code 1 can be either, so it never says Finished
+        assert window.ending(1, words, False).startswith("It has ended. Read")
     assert "did not work" in window.ending(1, "Traceback (most recent call last):\n  File", False)
     assert "did not work (code 2)" in window.ending(2, "no such file", False)
     assert window.ending(1, "", True).startswith("Stopped.")
