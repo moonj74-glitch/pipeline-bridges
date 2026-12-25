@@ -44,6 +44,7 @@ TOOLS = {
                       {"--dry-run", "--usage", "--check"}),
     "manuscript-review": (ROOT / "manuscript-review-bot", "manuscript_review_bot", "whole-manuscript reviews",
                           {"init", "status", "usage", "--dry-run"}),
+    "health": (HOME / "CodeTests" / "health-page", "health_page", "an Apple Health export to one page, on this PC only", None),
 }
 SPEECH_TOOLS = {"lyric-timer", "transcribe", "recordings"}  # draft-stills and bridges only borrow from it
 
