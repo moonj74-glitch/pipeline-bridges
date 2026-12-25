@@ -3,6 +3,7 @@
 It starts everything through suite.py, so the same money guard applies: a paid button asks Jason first.
 Results go in a new folder each time and nothing is overwritten. Claude Code PC seat (claude-opus-5-6).
 """
+import ctypes
 import json
 import os
 import queue
@@ -177,16 +178,22 @@ class Window:
         self.todo = queue.Queue()  # only the window's own thread may touch the window
         root.after(50, self.catch_up)
         root.title("Jason's Tools")
-        root.geometry("1120x760")
-        root.minsize(860, 560)
+        z = self.zoom = root.winfo_fpixels("1i") / 96  # Windows' own zoom, 1.5 on Jason's laptop
+        root.geometry(f"{min(int(1180 * z), root.winfo_screenwidth() - 80)}x{min(int(960 * z), root.winfo_screenheight() - 140)}+40+20")
+        root.minsize(int(860 * z), int(480 * z))
         style = ttk.Style(root)
         style.configure(".", font=("Segoe UI", 12))
-        style.configure("Treeview", font=("Segoe UI", 12), rowheight=30)
+        style.configure("Treeview", font=("Segoe UI", 12), rowheight=int(26 * z))
         style.configure("Big.TLabel", font=("Segoe UI", 18, "bold"))
         style.configure("Go.TButton", font=("Segoe UI", 13, "bold"), padding=8)
-        self.tree = ttk.Treeview(root, show="tree", selectmode="browse")
-        self.tree.column("#0", width=330)
-        self.tree.pack(side="left", fill="y", padx=(12, 6), pady=12)
+        left = ttk.Frame(root)
+        left.pack(side="left", fill="y", padx=(12, 6), pady=12)
+        self.tree = ttk.Treeview(left, show="tree", selectmode="browse")
+        self.tree.column("#0", width=int(340 * z))
+        bar = ttk.Scrollbar(left, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        self.tree.pack(fill="y", expand=True)
         self.jobs = {}
         for group, jobs in TOOLS:
             top = self.tree.insert("", "end", text=group, open=True)
@@ -216,7 +223,7 @@ class Window:
         for old in self.right.winfo_children():
             old.destroy()
         ttk.Label(self.right, text=job["title"], style="Big.TLabel").pack(anchor="w")
-        ttk.Label(self.right, text=job["does"], wraplength=680).pack(anchor="w", pady=(4, 14))
+        ttk.Label(self.right, text=job["does"], wraplength=int(700 * self.zoom)).pack(anchor="w", pady=(4, 14))
         for name, label, kind, more in job.get("fields", []):
             self.field(name, label, kind, more)
         row = ttk.Frame(self.right)
@@ -228,11 +235,11 @@ class Window:
                 self.button(row, "Do it (costs money)", lambda: self.go(job["paid"], True))
             self.stop = ttk.Button(row, text="Stop", command=self.halt, state="disabled")
             self.stop.pack(side="left", padx=6)
-            self.results = ttk.Button(row, text="Open the results", command=lambda: os.startfile(self.out), state="disabled")
+            self.results = ttk.Button(row, text="See results", command=lambda: os.startfile(self.out), state="disabled")
             self.results.pack(side="left", padx=6)
         else:
             self.button(row, "Open", self.open)
-        self.state = ttk.Label(self.right, text="", wraplength=680, font=("Segoe UI", 12, "bold"))
+        self.state = ttk.Label(self.right, text="", wraplength=int(700 * self.zoom), font=("Segoe UI", 12, "bold"))
         self.state.pack(anchor="w", pady=(4, 8))
         if "go" in job:
             box = ttk.Frame(self.right)
@@ -340,6 +347,8 @@ class Window:
 
 
 def run() -> int:
+    if sys.platform == "win32":
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sharp letters
     root = tk.Tk()
     Window(root)
     root.mainloop()
