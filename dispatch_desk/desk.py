@@ -88,6 +88,29 @@ def write_page(path: Path, text: str):
     os.replace(temp, path)
 
 
+def word_text(root):
+    """Each paragraph of a Word file once, as it stands with its tracked changes accepted: not a moved passage again where
+    it was, nor the second copy Word keeps of a text box. Tabs and line breaks part words; a hyphen that never breaks is one."""
+    w = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+    skip = {w + 'moveFrom', w + 'pPr', '{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback'}
+    marks = {w + 'tab': '\t', w + 'br': '\n', w + 'cr': '\n', w + 'noBreakHyphen': '-'}
+    paragraphs = []
+
+    def read(element, words):
+        for node in element:
+            if node.tag in skip:
+                continue
+            if node.tag == w + 'p':
+                paragraphs.append([])
+                read(node, paragraphs[-1])
+                continue
+            words.append(node.text or '' if node.tag == w + 't' else marks.get(node.tag, ''))
+            read(node, words)
+
+    read(root, [])
+    return '\n'.join(''.join(words) for words in paragraphs)
+
+
 def text_of(path: Path):
     """The words in a reply, or None when this program cannot read that kind of file."""
     ext = path.suffix.lower()
@@ -100,11 +123,10 @@ def text_of(path: Path):
                 if info.file_size > MAX_TEXT * 4:
                     return None
                 root = ElementTree.fromstring(z.read(info))
-            w = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
-            return '\n'.join(''.join(t.text or '' for t in p.iter(w + 't')) for p in root.iter(w + 'p'))
+            return word_text(root)
         # Windows line endings are only evened out for reading. The stored reply keeps its exact bytes.
         return path.read_bytes().decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile, ElementTree.ParseError):
+    except (OSError, KeyError, ValueError, RecursionError, zipfile.BadZipFile, ElementTree.ParseError):
         return None
 
 
