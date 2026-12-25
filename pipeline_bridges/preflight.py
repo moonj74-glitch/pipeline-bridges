@@ -299,7 +299,7 @@ def probe_duration(path: Path, job: dict) -> float:
     result = subprocess.run(
         [runtime, "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries",
          "format=duration:stream=codec_type,duration,start_time", "-of", "json", str(path)],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True, text=True, errors="replace", timeout=30,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if result.returncode != 0:

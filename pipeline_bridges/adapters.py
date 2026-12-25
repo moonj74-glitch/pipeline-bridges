@@ -107,6 +107,7 @@ class SubprocessRunner:
             cwd=command.cwd,
             capture_output=True,
             text=True,
+            errors="replace",  # a tool that worked must not count as broken over one odd character it printed
             timeout=timeout_seconds,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )

@@ -506,3 +506,12 @@ def test_draft_run_payload_must_explicitly_report_run_mode():
 
 
 # Signed: Vibe Computer Code.
+
+
+def test_a_tool_that_worked_is_not_broken_by_an_odd_character():
+    import sys
+    from types import SimpleNamespace
+    from pipeline_bridges.adapters import SubprocessRunner
+    argv = [sys.executable, "-c", r"import sys; sys.stdout.buffer.write(b'made \xff.txt')"]
+    result = SubprocessRunner().run(SimpleNamespace(argv=argv, cwd=None))
+    assert result.returncode == 0 and result.stdout.startswith("made ") and result.stdout.endswith(".txt")

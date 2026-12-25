@@ -184,7 +184,7 @@ def _run_ffmpeg(job: dict, destination: Path, arguments: list[str], suffix: str,
     temp = destination.parent / f".{destination.stem}-{uuid.uuid4().hex}.tmp{suffix}"
     command = [_ffmpeg(job), "-n", "-v", "error", *arguments, str(temp)]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+        result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=300)
     except subprocess.SubprocessError as exc:
         raise RuntimeError(f"FFmpeg did not complete; partial temp preserved at {temp}: {exc}") from exc
     if result.returncode != 0:
