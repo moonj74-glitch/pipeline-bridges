@@ -26,7 +26,7 @@ DEFAULT_TOOL_PATHS = {
     "shotlist_maker": r"C:\Users\jason\api-programs\shotlist-maker",
     "lyric_timer": r"C:\Users\jason\api-programs\lyric-timer",
     "draft_stills": r"C:\Users\jason\api-programs\draft-stills",
-    "offline_music_animator": r"C:\Users\jason\api-programs\offline-music-animator",
+    "offline_music_animator": r"C:\Users\jason\api-programs\offline-music-animator-v2",
     "lip_sync_studio": r"C:\Users\jason\CodeTests\lip-sync-studio",
 }
 INPUT_KEYS = ("audio", "vocal_stem", "lyrics", "lrc", "shotlist", "stills_manifest", "reference_dir", "lipsync_result")

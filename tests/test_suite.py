@@ -1,5 +1,6 @@
 """The one launcher: money needs Jason's yes, and each tool gets its own setup. Nothing real is started."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -57,3 +58,11 @@ def test_the_chain_runs_its_lyric_step_with_the_speech_python(started):
     suite.main(["bridges", "run", "--tool", "lyric-timer", "--job", "a"])
     suite.main(["bridges", "run", "--tool", "shotlist", "--job", "a"])
     assert ".venv" in started[0][0][0] and started[1][0][0] == suite.sys.executable
+
+
+def test_the_song_chain_and_the_launcher_use_the_same_folders():
+    from pipeline_bridges.job import DEFAULT_TOOL_PATHS
+
+    for key, tool in (("shotlist_maker", "shotlist"), ("lyric_timer", "lyric-timer"), ("draft_stills", "draft-stills"),
+                      ("offline_music_animator", "animator"), ("lip_sync_studio", "lipsync")):
+        assert Path(DEFAULT_TOOL_PATHS[key]).name == suite.TOOLS[tool][0].name
