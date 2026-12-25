@@ -6,6 +6,8 @@ One-shot, local bridge code for Jason Moon's 2026-12-18 item 4. This package doe
 
 **One command for every tool:** `py -m pipeline_bridges.suite list` shows them, and `py -m pipeline_bridges.suite <tool> --help` shows one. It picks the right Python for each, and refuses a command that can spend money unless `--jason-said-yes` follows the tool's name.
 
+**The same tools with buttons:** double-click `Open the Suite.cmd`, or `py -m pipeline_bridges.suite open`. It runs on this PC only, answers no other computer, and cannot start anything that costs money. `py -m pipeline_bridges.suite check` lists the small checking programs in Dropbox.
+
 Sending one prompt to several AI reviewers and collecting the replies is separate: see [Dispatch Desk](dispatch_desk/README.md).
 
 ## Item 4(a): per-song `job.json`
