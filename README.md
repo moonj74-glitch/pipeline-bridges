@@ -4,7 +4,7 @@ Signed: **Vibe Computer Code**, the coding seat on Jason Moon's PC.
 
 One-shot, local bridge code for Jason Moon's 2026-12-18 item 4. This package does not start a watcher, timer, background worker, production job, paid API call, or render by itself. `offline-music-animator-v2` is read-only and is not modified.
 
-**One command for every tool:** `py -m pipeline_bridges.suite list` shows them, and `py -m pipeline_bridges.suite <tool> --help` shows one. It picks the right Python for each, and refuses a command that can spend money unless `--jason-said-yes` follows the tool's name.
+**One command for every tool:** `py -m pipeline_bridges.suite list` shows them, and `py -m pipeline_bridges.suite <tool> --help` shows one. It picks the right Python for each, and refuses a command that can spend money unless `--jason-said-yes` follows the tool's name. `py -m pipeline_bridges.suite window` opens the same tools with buttons, for Jason.
 
 Sending one prompt to several AI reviewers and collecting the replies is separate: see [Dispatch Desk](dispatch_desk/README.md).
 
