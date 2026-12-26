@@ -206,7 +206,7 @@ def _evidence(tool: str, cwd: Path) -> dict:
     if tool == "draft-stills":
         evidence = _source_evidence(
             cwd, "draft_stills/cli.py",
-            ['p.add_argument("--run"', "if not a.run:", "png, usage = call_image_api(prompt, key, a.size, refs, a.model, a.quality)", "_exclusive_bytes(dest, png)"],
+            ['p.add_argument("--run"', "if not a.run:", "png, usage = call_image_api(prompt, key, a.size, refs, a.model, a.quality)", "_exclusive_bytes(dest, png"],
             ["if not a.run:", "png, usage = call_image_api(prompt"],
         )
         evidence["preview_contract"] = "--run omitted; verified source returns before the image API call"
