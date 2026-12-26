@@ -47,6 +47,8 @@ def load(desk: Path) -> list[dict]:
         routes = {s['route'] for s in seats}
     except KeyError as e:
         raise ValueError(f'seats.json has a reviewer with no {e}.') from None
+    except (TypeError, AttributeError):
+        raise ValueError('seats.json must be a list of reviewers, each with a name and a route in quotes.') from None
     if len(set(names)) != len(names) or routes - {BOX, PASTE}:
         raise ValueError('seats.json has a repeated name or an unknown route.')
     return seats

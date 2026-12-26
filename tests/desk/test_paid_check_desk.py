@@ -40,6 +40,29 @@ def test_a_different_file_with_a_number_is_kept(root):  # noqa: F811
     assert len(d.jobs()[0].m['files']) == 2
 
 
+def test_two_takes_with_the_same_sound_are_both_kept(root):  # noqa: F811
+    d = open_desk(root)
+    folder = d.drop / 'Same takes'
+    folder.mkdir()
+    (folder / 'Prompt.txt').write_text('Are these the same?', encoding='utf-8')
+    for name in 'take.wav', 'take (1).wav':
+        (folder / name).write_bytes(b'one')
+    d.check()
+    assert len(d.jobs()[0].m['files']) == 2
+
+
+def test_a_long_name_saved_twice_is_one_file(root):  # noqa: F811
+    d = open_desk(root)
+    name = 'n' * 100 + '.wav'
+    code = packet.fingerprint('Moon', 'Check it.', [packet.sha(b'sound')], ['GPT'], False, 'Programming', [])
+    tag = f'DESK-{code[:6].upper()}'
+    (d.drop / f'{tag} job.txt').write_text(f'Title: Moon\nReviewers: GPT\nLane: Programming\nFiles: {name}\nJob: JOB-20261226-{code[:6].upper()}\n--- PROMPT ---\nCheck it.\n', encoding='utf-8')
+    for n in '', ' (1)':
+        (d.drop / f"{tag} - {'n' * 100}{n}.wav").write_bytes(b'sound')
+    r = d.check()
+    assert len(r['new']) == 1 and not r['trouble']
+
+
 def test_two_named_files_with_the_same_contents_both_arrive(root):  # noqa: F811
     d = open_desk(root)
     names = ['a.txt', 'a (1).txt']
@@ -104,7 +127,7 @@ def test_a_new_prompt_gets_the_file_whose_old_prompt_is_gone(root, new):  # noqa
 
 
 @pytest.mark.parametrize('seats, words', [('[{"name": "GPT", "route": "box"}, {"name": "GPT", "route": "box"}]', 'repeated name'),
-                                          ('[{"name": "GPT"}]', "seats.json has a reviewer with no 'route'"), ('{oops', '')])
+                                          ('[{"name": "GPT"}]', "seats.json has a reviewer with no 'route'"), ('{oops', ''), ('[1]', 'a list of reviewers'), ('[{"name": 5, "route": "box"}]', 'a list of reviewers')])
 def test_a_mistake_in_the_seat_list_is_said_in_a_sentence(root, seats, words, capsys):  # noqa: F811
     d = open_desk(root)
     (d.folder / 'seats.json').write_text(seats, encoding='utf-8')

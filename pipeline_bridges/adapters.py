@@ -358,7 +358,8 @@ def build_command(tool: str, job: dict, options: ToolOptions, *, for_run: bool) 
                 argv += [flag, str(value)]
         # Only a preview made with these same choices can say what this run may cost.
         saved = job.get("tools", {}).get("shotlist-maker", {})
-        same = saved.get("action") == "preview" and saved.get("command") == [*argv, "--dry-run"]
+        same = saved.get("action") == "preview" and saved.get("command") == [*argv, "--dry-run"] \
+            and (saved.get("no_spend_evidence") or {}).get("sha256") == evidence.get("sha256")  # and by this same program
         estimate = (saved.get("details") or {}).get("max_usd_total") if same else None
         if not for_run:
             argv.append("--dry-run")

@@ -509,7 +509,7 @@ class Desk:
 
         def again(f):  # "job (1).txt" beside the same "job.txt": the phone's files were saved twice
             first = whole.get((f.parent, re.sub(r' ?\(\d+\)$', '', f.stem) + f.suffix), f)
-            return first != f and first.read_bytes() == f.read_bytes()
+            return first != f and first.stat().st_size == f.stat().st_size <= MAX_FILE and first.read_bytes() == f.read_bytes()
         prompts = [f for f in files if f.suffix.lower() in PLAIN and not again(f)]
         marked = [f for f in prompts if packet.RULE in f.read_text(encoding='utf-8-sig', errors='replace')]
         named = [f for f in prompts if f.stem.lower().startswith('prompt')]
@@ -525,8 +525,10 @@ class Desk:
         material, seen = [], set()
         listed = {safe_name(Path(x).stem, 100).casefold() + Path(x).suffix.lower() for x in d['files']}
         for f in files:
-            clean = safe_name(re.sub(r'^DESK-[0-9A-F]{6}\s*-?\s*', '', f.stem), 100) + f.suffix.lower()
-            if f == pick[0] or (again(f) and clean.casefold() not in listed):  # a copy the job names itself is a real file
+            stem = re.sub(r'^DESK-[0-9A-F]{6}\s*-?\s*', '', f.stem)
+            clean = safe_name(stem, 100) + f.suffix.lower()
+            # only a phone's job says which files it has; a copy it names itself is a real file
+            if f == pick[0] or (marked and again(f) and (safe_name(stem, 300) + f.suffix).casefold() not in listed):
                 continue
             size = f.stat().st_size
             if size > MAX_FILE or not size:

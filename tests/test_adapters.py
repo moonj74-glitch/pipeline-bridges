@@ -437,11 +437,12 @@ def test_draft_estimate_uses_current_file_and_tool_case_sensitive_kind(song):
 
 def test_invalid_generated_shotlist_is_recorded_as_post_spend_failure(song, monkeypatch):
     store = configure(song)
+    asked = build_command("shotlist", store.load(), ToolOptions(), for_run=True)
     store.update(
         "fixture", "dry-run-estimate",
         lambda data: data["tools"].update({"shotlist-maker": {
             "action": "preview", "details": {"max_usd_total": 1.0},
-            "command": [*build_command("shotlist", data, ToolOptions(), for_run=True).argv, "--dry-run"],
+            "command": [*asked.argv, "--dry-run"], "no_spend_evidence": asked.no_spend_evidence,
         }}),
     )
     monkeypatch.setattr(

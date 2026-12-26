@@ -220,12 +220,12 @@ if (typeof document !== 'undefined') (() => {
       gone.setAttribute('aria-label', `Remove from this phone: ${j.title}`);
       gone.onclick = () => {
         const risk = !j.sent || unsent.length; if (!confirm(risk ? 'Some of this has not been shared to Dropbox. Remove it anyway?' : 'Remove it from this phone? Dropbox is not touched.')) return;
-        dropped.add(j.job); saveGone(); jobs = jobs.filter((x) => x.job !== j.job); picked.delete(j.job); save(); draw(); $('title').focus();
+        dropped.add(j.job); saveGone(); jobs = jobs.filter((x) => x.job !== j.job); picked.delete(j.job); save(); saveGone(); draw(); $('title').focus(); // again: on a full phone there is room only now
       };
       card.append(el('div', { className: 'row' }, gone)); box.append(card);
     }
   }
-  window.addEventListener('storage', (e) => { if (e.key === GONE) dropped = readGone(); if (e.key === KEY || e.key === GONE) { const busy = document.activeElement && document.activeElement.tagName === 'TEXTAREA' && document.activeElement.value; jobs = fresh(); if (!busy) draw(); } });
+  window.addEventListener('storage', (e) => { if (e.key === GONE) { dropped = readGone(); for (const id of dropped) picked.delete(id); } if (e.key === KEY || e.key === GONE) { const busy = document.activeElement && document.activeElement.tagName === 'TEXTAREA' && document.activeElement.value; jobs = fresh(); if (!busy) draw(); } });
   window.addEventListener('beforeunload', (e) => { if (!kept) { e.preventDefault(); e.returnValue = ''; } });
   jobs = fresh(); draw();
 })();

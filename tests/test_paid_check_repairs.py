@@ -36,6 +36,15 @@ def test_an_estimate_counts_only_for_the_choices_it_was_made_with(song):
     assert ask(model="B", effort="low") is None and ask(model="A", effort="high") is None and ask() is None
 
 
+def test_an_estimate_from_another_version_of_the_tool_does_not_count(song):
+    store = configure(song)
+    execute_tool("shotlist", song["job"], ToolOptions(preview=True), runner=FakeRunner({"dry_run": True, "max_usd_total": 0.10, "songs": []}))
+    ask = lambda: build_command("shotlist", store.load(), ToolOptions(), for_run=True).estimate_usd
+    assert ask() == 0.10
+    store.update("fixture", "tool", lambda data: data["tools"]["shotlist-maker"]["no_spend_evidence"].update(sha256="0" * 64))
+    assert ask() is None
+
+
 def test_words_a_windows_pipe_cannot_write_do_not_turn_success_into_an_error(song, monkeypatch):
     JobStore(song["job"]).update("fixture", "title", lambda data: data.update(song_title="Song \u266a"))
     raw = io.BytesIO()

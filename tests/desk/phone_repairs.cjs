@@ -46,6 +46,13 @@ const ok = (c, t) => { n++; if (!c) bad++; console.log((c ? 'PASS  ' : 'FAIL  ')
     return !back && !later && await one.isVisible('h3:has-text("Gone")');
   });
 
+  await tries('A removal is remembered on a phone that had no room until then', async () => {
+    const p = await tab(await open()); await make(p, 'Big', [], ['Qwen']); await p.waitForSelector('h3:has-text("Big")'); const id = await p.textContent('p.soft:has-text("JOB-")');
+    await p.evaluate(() => { const real = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'dispatch-desk-removed' && Object.values(localStorage).some((x) => x.includes('"Big"'))) throw new DOMException('full', 'QuotaExceededError'); return real.call(this, k, v); }; });
+    await p.click('text=Remove from this phone'); await p.waitForSelector('h3:has-text("Big")', { state: 'detached' });
+    return (await p.evaluate(() => localStorage.getItem('dispatch-desk-removed') || '')).includes(id.trim());
+  });
+
   await tries('Where the downloaded files go stays on the page', async () => {
     const p = await tab(await open(false)); await make(p, 'By hand', [], ['Qwen']); await p.waitForSelector('h3:has-text("By hand")'); await p.click('text=Send the job to Dropbox'); await p.waitForSelector('text=Send the job again'); return /^Downloaded\. Put it in .*01 Drop/.test(await say(p));
   });
