@@ -311,7 +311,8 @@ class Window:
         threading.Thread(target=work, daemon=True).start()
 
     def go(self, template, paid):
-        values = {n: v.get().strip().strip('"') for n, v in self.inputs.items()}
+        words = {f[0] for f in self.job.get("fields", []) if f[2] == "text"}  # a pasted path loses its quotes, words keep theirs
+        values = {n: v.get().strip() if n in words else v.get().strip().strip('"') for n, v in self.inputs.items()}
         lack = missing(self.job.get("fields", []), values)
         if lack:
             self.state["text"] = "Still needed: " + ", ".join(lack)

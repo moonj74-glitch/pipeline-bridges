@@ -11,7 +11,7 @@ import unicodedata
 RULE = '--- PROMPT ---'
 HEADERS = {'title', 'date', 'lane', 'reviewers', 'outside reviewers', 'due', 'files', 'job'}
 SOURCE = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+ [0-9a-f]{40}(?: [0-9a-f]{64})?')
-SECRETS = re.compile(r'sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|AKIA[0-9A-Z]{16}'
+SECRETS = re.compile(r'(?:^|[^A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|AKIA[0-9A-Z]{16}'
                      r'|xox[abprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----')
 CODE = re.compile(r'JOB-\d{8}-([0-9A-F]{6})(?![0-9A-F])|DESK-([0-9A-F]{6})(?![0-9A-F])')
 

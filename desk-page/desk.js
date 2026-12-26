@@ -7,7 +7,7 @@ const SEATS = [
   { name: 'Claude Duet', box: true }, { name: 'Claude Code', box: true }, { name: 'Vibe Code', box: true }, { name: 'Vibe Computer Code', box: true },
   { name: 'Vibe Chat', url: '' }, { name: 'Perplexity', url: 'https://www.perplexity.ai/' }, { name: 'Z.ai', url: 'https://chat.z.ai/' },
   { name: 'Meta AI', url: 'https://www.meta.ai/' }, { name: 'Qwen', url: 'https://chat.qwen.ai/' }];
-const SECRET = /sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
+const SECRET = /(?:^|[^A-Za-z0-9])sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 // Python's str.strip() and str.split() use this exact set of spaces.
 const WS = '\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000';
 const strip = (s) => s.replace(new RegExp(`^[${WS}]+|[${WS}]+$`, 'g'), '');
@@ -91,24 +91,28 @@ if (typeof document !== 'undefined') (() => {
   const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };
   let sayTimer; const say = (t) => { $('say').textContent = t; clearTimeout(sayTimer); sayTimer = setTimeout(() => { $('say').textContent = ''; }, 9000); };
   const KEY = 'dispatch-desk-jobs';
+  const GONE = 'dispatch-desk-removed'; // jobs taken off this phone, so no other open tab brings them back
   let jobs = [], kept = true; const picked = new Map(); // files stay in memory only
   const read = () => { try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(v) ? v.filter((j) => j && j.job && j.text && Array.isArray(j.seats)) : []; } catch { return []; } };
+  const readGone = () => { try { return new Set(JSON.parse(localStorage.getItem(GONE) || '[]')); } catch { return new Set(); } };
+  const saveGone = () => { try { localStorage.setItem(GONE, JSON.stringify([...dropped].slice(-200))); } catch { /* this tab still remembers */ } };
+  const fresh = () => merge(jobs, read()).filter((j) => !dropped.has(j.job));
   const merge = mergeJobs; // another tab may have added a job or a reply
   // DD-1: a button acts on the job as it is NOW, found by its ID, never on the copy that was drawn. Another tab can
   // replace every copy (a new job, a new reply) while this page waits with a half-typed reply.
-  const live = (id) => { jobs = merge(jobs, read()).filter((x) => !dropped.has(x.job)); return jobs.find((x) => x.job === id); };
-  let dropped = new Set();
+  const live = (id) => { jobs = fresh(); return jobs.find((x) => x.job === id); };
+  let dropped = readGone();
   const save = () => {
-    jobs = merge(jobs, read()).filter((j) => !dropped.has(j.job));
+    jobs = fresh();
     try { localStorage.setItem(KEY, JSON.stringify(jobs)); kept = true; } catch { kept = false; say('This phone could not keep a copy. Share it to Dropbox before you close this page.'); }
     return kept;
   };
   const tick = (s) => { const i = el('input', { type: 'checkbox', value: s.name, checked: !!s.on }); return el('label', { className: 'tick' }, i, el('span', { textContent: s.name })); };
   for (const s of SEATS) $(s.box ? 'boxSeats' : 'pasteSeats').append(tick(s));
   const share = async (files, title, where) => {
-    try { if (navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files, title }); return true; } } catch (e) { if (e && e.name === 'AbortError') return false; }
+    try { if (navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files, title }); return 'shared'; } } catch (e) { if (e && e.name === 'AbortError') return false; }
     for (const f of files) { const a = el('a', { href: URL.createObjectURL(f), download: f.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
-    say(`Downloaded. Put ${files.length === 1 ? 'it' : 'them'} in the Dispatch Desk folder ${where}.`); return true;
+    say(`Downloaded. Put ${files.length === 1 ? 'it' : 'them'} in the Dispatch Desk folder ${where}.`); return 'downloaded'; // that sentence stays on the page
   };
   const copy = async (text) => {
     try { await navigator.clipboard.writeText(text); return true; } catch { /* older phones */ }
@@ -132,14 +136,14 @@ if (typeof document !== 'undefined') (() => {
       if (new Set(info.map((f) => f.name.toLowerCase())).size !== info.length) return say('Two files have the same name. Rename one.');
       const t = new Date(), date = `${t.getFullYear()}${String(t.getMonth() + 1).padStart(2, '0')}${String(t.getDate()).padStart(2, '0')}`;
       const p = await packet({ title: $('title').value, prompt: $('prompt').value, files: info, date, seats, outside, lane: $('lane').value });
-      const old = merge(jobs, read()).find((j) => j.code === p.code);
+      const old = fresh().find((j) => j.code === p.code);
       if (old) { // DD-8: after a reload the phone no longer holds the files; making the same job again gives them back
-        jobs = merge(jobs, read()); picked.set(old.job, files); draw();
+        jobs = fresh(); picked.set(old.job, old.files.map((o) => files[info.findIndex((f) => f.sha256 === o.sha256)])); draw(); // in the job's own order, so each keeps its name
         say(files.length ? 'You already made this exact job, so these files were added back to it. Send it to Dropbox now.' : 'You already made this exact job. It is at the top.');
         return;
       }
       const j = { ...p, date, lane: $('lane').value, due: $('due').value, outside, seats, files: info, made: Date.now(), sent: false, replies: {} };
-      dropped.delete(j.job);
+      dropped.delete(j.job); saveGone();
       jobs.push(j); picked.set(j.job, files); save(); draw();
       if (kept) say('The job is ready. Next, send it to Dropbox.');
       for (const id of ['title', 'prompt', 'files']) $(id).value = ''; $('fileList').textContent = '';
@@ -161,7 +165,8 @@ if (typeof document !== 'undefined') (() => {
         const have = picked.get(j.job) || [];
         if (have.length !== j.files.length) return say('Your phone no longer has the files for this job. Make it again with the same title, prompt and files.');
         const out = [plain(`${tag} job.txt`, dropText(j)), ...have.map((f, i) => new File([f], `${tag} - ${j.files[i].name}`, { type: f.type }))];
-        if (await share(out, j.title, '01 Drop')) { const cur = live(j.job); if (cur) cur.sent = true; save(); draw(); say('If you saved it in 01 Drop, the desk takes it from there. The same job twice is harmless.'); }
+        const how = await share(out, j.title, '01 Drop');
+        if (how) { const cur = live(j.job); if (cur) cur.sent = true; save(); draw(); if (how === 'shared') say('If you saved it in 01 Drop, the desk takes it from there. The same job twice is harmless.'); }
       };
       card.append(el('div', { className: 'row' }, send));
       if (boxed.length) card.append(el('p', { className: 'soft', textContent: `${boxed.join(', ')} will answer in Dropbox. Open DESK STATUS there to see who is in.` }));
@@ -187,7 +192,7 @@ if (typeof document !== 'undefined') (() => {
             const was = cur.replies[n];
             if (was && was.text !== area.value && !confirm(`Replace the reply you saved from ${n}?`)) return;
             cur.replies[n] = { text: area.value, shape, sent: false, at: Date.now() };
-            if (save()) { area.value = ''; draw(); say(words); }
+            const stored = save(); area.value = ''; draw(); if (stored) say(words); // with no room to keep it, the button to send it matters most
           };
           if (typed.has(id) && !(r && r.text === typed.get(id))) { area.value = typed.get(id); d.open = true; }
           li.append(d); list.append(li);
@@ -201,10 +206,11 @@ if (typeof document !== 'undefined') (() => {
             const have = paste.filter((n) => cur.replies[n]), fresh = have.filter((n) => !cur.replies[n].sent), which = fresh.length ? fresh : have;
             if (!which.length) { draw(); return say('There is no reply to send yet.'); }
             const texts = Object.fromEntries(which.map((n) => [n, cur.replies[n].text]));
-            if (await share(which.map((n) => plain(`${tag} reply - ${n}.txt`, texts[n])), `${j.title} replies`, '03 Returns')) {
+            const how = await share(which.map((n) => plain(`${tag} reply - ${n}.txt`, texts[n])), `${j.title} replies`, '03 Returns');
+            if (how) {
               const after = live(j.job); // only what was really shared is marked shared
               if (after) for (const n of which) if (after.replies[n] && after.replies[n].text === texts[n]) after.replies[n].sent = true;
-              save(); draw(); say('If you saved them in 03 Returns, the desk files them from there.');
+              save(); draw(); if (how === 'shared') say('If you saved them in 03 Returns, the desk files them from there.');
             }
           };
           card.append(b);
@@ -214,13 +220,13 @@ if (typeof document !== 'undefined') (() => {
       gone.setAttribute('aria-label', `Remove from this phone: ${j.title}`);
       gone.onclick = () => {
         const risk = !j.sent || unsent.length; if (!confirm(risk ? 'Some of this has not been shared to Dropbox. Remove it anyway?' : 'Remove it from this phone? Dropbox is not touched.')) return;
-        dropped.add(j.job); jobs = jobs.filter((x) => x.job !== j.job); picked.delete(j.job); save(); draw(); $('title').focus();
+        dropped.add(j.job); saveGone(); jobs = jobs.filter((x) => x.job !== j.job); picked.delete(j.job); save(); draw(); $('title').focus();
       };
       card.append(el('div', { className: 'row' }, gone)); box.append(card);
     }
   }
-  window.addEventListener('storage', (e) => { if (e.key === KEY) { const busy = document.activeElement && document.activeElement.tagName === 'TEXTAREA' && document.activeElement.value; jobs = merge(jobs, read()); if (!busy) draw(); } });
+  window.addEventListener('storage', (e) => { if (e.key === GONE) dropped = readGone(); if (e.key === KEY || e.key === GONE) { const busy = document.activeElement && document.activeElement.tagName === 'TEXTAREA' && document.activeElement.value; jobs = fresh(); if (!busy) draw(); } });
   window.addEventListener('beforeunload', (e) => { if (!kept) { e.preventDefault(); e.returnValue = ''; } });
-  jobs = read(); draw();
+  jobs = fresh(); draw();
 })();
 if (typeof module !== 'undefined') module.exports = { packet, dropText, look, cleanName, mergeJobs };

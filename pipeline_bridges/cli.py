@@ -16,7 +16,10 @@ from .timeline import execute_timeline, plan_timeline
 
 
 def _print(value: object) -> None:
-    print(json.dumps(value, indent=2, ensure_ascii=False))
+    try:
+        print(json.dumps(value, indent=2, ensure_ascii=False))
+    except UnicodeEncodeError:  # output sent to a file or another program on Windows; the work itself is done
+        print(json.dumps(value, indent=2))
 
 
 def _job_init(args: argparse.Namespace) -> dict:

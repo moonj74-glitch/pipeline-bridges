@@ -356,10 +356,12 @@ def build_command(tool: str, job: dict, options: ToolOptions, *, for_run: bool) 
         ):
             if value is not None:
                 argv += [flag, str(value)]
+        # Only a preview made with these same choices can say what this run may cost.
+        saved = job.get("tools", {}).get("shotlist-maker", {})
+        same = saved.get("action") == "preview" and saved.get("command") == [*argv, "--dry-run"]
+        estimate = (saved.get("details") or {}).get("max_usd_total") if same else None
         if not for_run:
             argv.append("--dry-run")
-        previous = job.get("tools", {}).get("shotlist-maker", {}).get("details", {})
-        estimate = previous.get("max_usd_total") if isinstance(previous, dict) else None
         return Command(
             tool, record_name, argv, cwd, paid,
             float(estimate) if estimate is not None else None,

@@ -1,0 +1,78 @@
+"""The Dispatch Desk repairs from the code check of December 26. Made-up jobs only. Claude (claude-opus-5-6), 2026-12-26."""
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from dispatch_desk import packet
+from dispatch_desk.cli import main
+from test_desk import open_desk, root  # noqa: F401  (root is a fixture)
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+
+
+def test_the_same_phone_job_saved_twice_is_one_job(root):  # noqa: F811
+    d = open_desk(root)
+    code = packet.fingerprint('Moon', 'Check it.', [packet.sha(b'sound')], ['GPT'], False, 'Programming', [])
+    tag = f'DESK-{code[:6].upper()}'
+    text = f'Title: Moon\nReviewers: GPT\nLane: Programming\nFiles: song.wav\nJob: JOB-20261226-{code[:6].upper()}\n--- PROMPT ---\nCheck it.\n'
+    for n in ('', ' (1)', ' (2)'):
+        (d.drop / f'{tag} job{n}.txt').write_text(text, encoding='utf-8')
+        (d.drop / f'{tag} - song{n}.wav').write_bytes(b'sound')
+    r = d.check()
+    assert len(r['new']) == 1 and not r['trouble']
+    assert [f['name'] for f in d.jobs()[0].m['files']] == ['song.wav']
+    assert d.check() == {'new': [], 'returned': [], 'trouble': []}
+
+
+def test_a_different_file_with_a_number_is_kept(root):  # noqa: F811
+    d = open_desk(root)
+    folder = d.drop / 'Two takes'
+    folder.mkdir()
+    (folder / 'Prompt.txt').write_text('Which take?', encoding='utf-8')
+    (folder / 'take.wav').write_bytes(b'one')
+    (folder / 'take (1).wav').write_bytes(b'two')
+    d.check()
+    assert len(d.jobs()[0].m['files']) == 2
+
+
+def test_ordinary_words_are_not_a_key_and_a_key_still_is():
+    for words in ('see the risk-assessment-and-mitigation-plan', 'the desk-status-and-decisions-page'):
+        assert not packet.SECRETS.search(words)
+    key = 'sk-ant-' + 'a' * 30
+    for words in (key, f'key={key}', f'MY_{key}', f'"{key}"', f'line\n{key}'):
+        assert packet.SECRETS.search(words), words
+
+
+def test_the_files_of_a_finished_loose_job_do_not_join_the_next_one(root):  # noqa: F811
+    d = open_desk(root)
+    (d.drop / 'A.txt').write_text('Hear the song.', encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'sound')
+    assert len(d.check()['new']) == 1
+    assert d.check() == {'new': [], 'returned': [], 'trouble': []}
+    (d.drop / 'B.txt').write_text('A job with no files.', encoding='utf-8')
+    r = d.check()
+    assert len(r['new']) == 1 and not r['trouble']
+    assert next(j for j in d.jobs() if j.id == r['new'][0]).m['files'] == []
+    (d.drop / 'B.txt').unlink()
+    (d.drop / 'A.txt').write_text('Hear the song again.', encoding='utf-8')  # a changed prompt still has its file
+    r = d.check()
+    assert [f['name'] for f in next(j for j in d.jobs() if j.id == r['new'][0]).m['files']] == ['song.wav']
+
+
+@pytest.mark.parametrize('seats', ['[{"name": "GPT", "route": "box"}, {"name": "GPT", "route": "box"}]', '[{"name": "GPT"}]', '{oops'])
+def test_a_mistake_in_the_seat_list_is_said_in_a_sentence(root, seats, capsys):  # noqa: F811
+    d = open_desk(root)
+    (d.folder / 'seats.json').write_text(seats, encoding='utf-8')
+    assert main(['--desk', str(d.folder), '--by', 'Muse', 'seats']) == 2
+    assert capsys.readouterr().err.startswith('Not done.')
+
+
+@pytest.mark.skipif(not (shutil.which('node') and os.environ.get('NODE_PATH')), reason='needs Node and Playwright')
+def test_the_phone_page_repairs():
+    done = subprocess.run(['node', str(HERE / 'phone_repairs.cjs')], cwd=ROOT, capture_output=True, text=True, encoding='utf-8', timeout=180)
+    assert done.returncode == 0, done.stdout + done.stderr

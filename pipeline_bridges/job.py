@@ -268,7 +268,7 @@ def merge_shotlist(data: dict, imported: dict) -> None:
     for shot in shots:
         previous = old.get(shot["shot"], {})
         for key in PRESERVED_SHOT_FIELDS:
-            if key in previous:
+            if previous.get(key) not in (None, "", []):
                 shot[key] = copy.deepcopy(previous[key])
     data["shots"] = shots
     data["inputs"]["shotlist"] = imported["entry"]
@@ -432,6 +432,7 @@ class JobStore:
             if character:
                 shot["character"] = character
                 data.setdefault("characters", {}).setdefault(character, {})["face_reference"] = str(path)
+                shot["face_reference"] = None  # the shot's own setting would win over this one
             else:
                 shot["face_reference"] = str(path)
 
@@ -463,6 +464,7 @@ class JobStore:
                 target = data.setdefault("characters", {}).setdefault(character, {})
                 target["mouth"] = mouth
                 target["mouths_folder"] = str(folder)
+                shot["mouth"] = shot["mouths_folder"] = None  # the shot's own settings would win over these
             else:
                 shot["mouth"] = mouth
                 shot["mouths_folder"] = str(folder)
@@ -492,6 +494,8 @@ class JobStore:
                 if not isinstance(entry, dict) or not entry.get("path"):
                     raise ValueError("Jason's timing review requires a current inputs.lrc file")
                 reviewed_hash = sha256(approved_path(entry["path"], exists=True))
+                if entry.get("sha256") != reviewed_hash:  # corrected by hand: lyric-timer's report was about the old lines
+                    entry.update(sha256=reviewed_hash, report=None, doubtful_lines=[])
                 data["timing"]["reviewed"] = True
                 data["timing"]["reviewed_by"] = "Jason Moon"
                 data["timing"]["review_note"] = jason_review_note

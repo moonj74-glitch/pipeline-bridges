@@ -55,6 +55,6 @@ def main(argv=None):
             getattr(desk, a.do)(a.job)
             print('Done.')
         return 0
-    except (Refused, OSError) as e:
+    except (Refused, OSError, ValueError, KeyError) as e:  # a mistake in seats.json is told in a sentence
         print(f'Not done. {e}', file=sys.stderr)
         return 2

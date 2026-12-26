@@ -418,7 +418,8 @@ class Desk:
         """Files dropped together. A folder is one drop. Loose files that share a DESK- code are one drop.
         Otherwise one prompt with files beside it is one drop, and several lone prompts are separate drops.
         Gives (name, loose, files): loose is True for a drop made of loose files around a loose prompt.
-        A loose prompt that already made a job is left out, so it is never sent again with a new file (DD-6)."""
+        A loose prompt that already made a job is left out, so it is never sent again with a new file (DD-6).
+        So are the files that went with it, unless that prompt was changed since: then they belong to it again."""
         found, loose, coded = [], [], {}
         used = used or {}
         for f in sorted(self.drop.iterdir()):
@@ -433,8 +434,10 @@ class Desk:
             else:
                 loose.append(f)
         found = [(n, False, fs) for n, fs in found] + [(f'DESK-{c}', False, fs) for c, fs in coded.items()]
-        spent = [f for f in loose if f.suffix.lower() in PLAIN and self.used_prompt(f, used)]
-        loose = [f for f in loose if f not in spent]
+        done = [f for f in loose if self.used_file(f, used)]
+        changed = any(f.suffix.lower() in PLAIN and f.name in used and f not in done for f in loose)
+        spent = [f for f in done if f.suffix.lower() in PLAIN]
+        loose = [f for f in loose if f not in (spent if changed else done)]
         prompts = [f for f in loose if f.suffix.lower() in PLAIN]
         if spent and loose and not prompts:
             self.trouble.append(', '.join(f.name for f in loose) + ': the only prompt beside this ('
@@ -459,10 +462,10 @@ class Desk:
         except (OSError, ValueError, AttributeError):
             return {'lists': {}, 'used': {}}
 
-    def used_prompt(self, f, used):
-        """A loose prompt that has already made a job is never paired with a new file (DD-6)."""
+    def used_file(self, f, used):
+        """True for a loose file, unchanged, that has already gone into a job (DD-6)."""
         with contextlib.suppress(OSError):
-            return used.get(f.name) == sha(f.read_bytes())
+            return f.name in used and used[f.name] == sha(f.read_bytes())
         return False
 
     def take_in(self):
@@ -486,10 +489,8 @@ class Desk:
                 if job:
                     have[job.code] = job
                     made.append(job.id)
-                if loose:  # this loose prompt has now made its job (or it already had one)
-                    for f in files:
-                        if f.suffix.lower() in PLAIN:
-                            used[f.name] = sha(f.read_bytes())
+                if loose:  # these loose files have now made their job (or it was already there)
+                    used.update((f.name, sha(f.read_bytes())) for f in files)
             except (Refused, OSError, ValueError, KeyError) as e:  # same as jobs(): one bad job never stops the check
                 self.trouble.append(f'{name}: {e}')
         here = {f.name for f in self.drop.iterdir()} if self.drop.is_dir() else set()
@@ -499,6 +500,12 @@ class Desk:
         return made
 
     def start(self, name, files, have):
+        whole = {(f.parent, f.name): f for f in files}
+
+        def again(f):  # "job (1).txt" beside the same "job.txt": the phone's files were saved twice
+            first = whole.get((f.parent, re.sub(r' ?\(\d+\)$', '', f.stem) + f.suffix), f)
+            return first != f and first.read_bytes() == f.read_bytes()
+        files = [f for f in files if not again(f)]
         prompts = [f for f in files if f.suffix.lower() in PLAIN]
         marked = [f for f in prompts if packet.RULE in f.read_text(encoding='utf-8-sig', errors='replace')]
         named = [f for f in prompts if f.stem.lower().startswith('prompt')]

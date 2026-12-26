@@ -439,7 +439,10 @@ def test_invalid_generated_shotlist_is_recorded_as_post_spend_failure(song, monk
     store = configure(song)
     store.update(
         "fixture", "dry-run-estimate",
-        lambda data: data["tools"].update({"shotlist-maker": {"details": {"max_usd_total": 1.0}}}),
+        lambda data: data["tools"].update({"shotlist-maker": {
+            "action": "preview", "details": {"max_usd_total": 1.0},
+            "command": [*build_command("shotlist", data, ToolOptions(), for_run=True).argv, "--dry-run"],
+        }}),
     )
     monkeypatch.setattr(
         "pipeline_bridges.preflight.preflight_job",
