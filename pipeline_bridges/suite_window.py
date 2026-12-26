@@ -28,6 +28,7 @@ EFFECTS = ["reverb", "eq warmer", "eq brighter", "eq clearer voice", "compressor
 # The equalizer changes nothing until it is told what to do, so it has three ready settings.
 MEANS = {"eq warmer": ["eq", "lowGainDb=4", "highGainDb=-2"], "eq brighter": ["eq", "lowGainDb=-1", "highGainDb=4"],
          "eq clearer voice": ["eq", "lowGainDb=-4", "midFreqHz=3000", "midGainDb=3"]}
+SWITCH = {"Is it on?": ["status"], "Turn it on": ["on"], "Turn it off": ["off"]}
 LYRICS, SOUND, WAV = "*.txt *.docx *.md *.lrc", "*.wav *.mp3 *.m4a *.flac", "*.wav"
 
 # Fields: (name, label, kind, filter or choices or the usual answer). Kinds: file, folder, text, choice. "?" after a name = may be empty.
@@ -43,6 +44,8 @@ TOOLS = [
              start=["serve", "--db", str(PLAUD / "plaud.db"), "--port", "8767"], page="http://127.0.0.1:8767/", port=8767),
         dict(title="Plaud transcripts folder", does="The text of each new Plaud recording. It fills up by itself while the PC is on.",
              folder=SHARED / "18 Plaud Transcripts"),
+        dict(tool="plaud-switch", title="Is Plaud on?", does="Plaud brings in new recordings by itself, with no window. See if it is on, or turn it on or off.",
+             fields=[("do", "What to do", "choice", list(SWITCH))], go=["{do}"], means=SWITCH),
         dict(tool="transcribe", title="Turn one recording into text", does="Any sound file to a written draft. Runs on this PC.",
              fields=[("audio", "The recording", "file", SOUND)],
              go=["--audio", "{audio}", "--output", "{out}\\Transcript", "--run"]),

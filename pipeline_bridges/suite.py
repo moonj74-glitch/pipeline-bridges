@@ -43,6 +43,7 @@ TOOLS = {
     "publishing-check": (HOME / "publishing-checker", "publishing_checker", "approved chapters against a book file", None),
     "transcribe": (SPEECH, "transcriber", "one recording to text", None),
     "recordings": (ROOT / "recording-command-center", "rcc", "recordings: add, search, label, export", None),
+    "plaud-switch": (ROOT / "recording-command-center", "rcc.keeper", "is the Plaud program on; turn it on or off", None),
     "plaud": (ROOT / "plaud-sorter", "plaud_sorter", "Plaud recordings into book folders",
               {"--dry-run", "--show-books", "--usage", "--apply-review"}),
     "pitch-kit": (ROOT / "sync-pitch-kit", "pitchkit", "draft licensing one-sheets", {"render", "usage", "--dry-run"}),
