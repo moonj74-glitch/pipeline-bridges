@@ -90,12 +90,27 @@ def test_the_files_of_a_finished_loose_job_do_not_join_the_next_one(root):  # no
     assert [f['name'] for f in next(j for j in d.jobs() if j.id == r['new'][0]).m['files']] == ['song.wav']
 
 
-@pytest.mark.parametrize('seats', ['[{"name": "GPT", "route": "box"}, {"name": "GPT", "route": "box"}]', '[{"name": "GPT"}]', '{oops'])
-def test_a_mistake_in_the_seat_list_is_said_in_a_sentence(root, seats, capsys):  # noqa: F811
+@pytest.mark.parametrize('new', ['C.txt', 'A.txt'])
+def test_a_new_prompt_gets_the_file_whose_old_prompt_is_gone(root, new):  # noqa: F811
+    d = open_desk(root)
+    (d.drop / 'A.txt').write_text('Hear the song.', encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'sound')
+    assert len(d.check()['new']) == 1
+    (d.drop / 'A.txt').unlink()
+    assert d.check() == {'new': [], 'returned': [], 'trouble': []}
+    (d.drop / new).write_text('Now find the beat.', encoding='utf-8')
+    r = d.check()
+    assert [f['name'] for f in next(j for j in d.jobs() if j.id == r['new'][0]).m['files']] == ['song.wav']
+
+
+@pytest.mark.parametrize('seats, words', [('[{"name": "GPT", "route": "box"}, {"name": "GPT", "route": "box"}]', 'repeated name'),
+                                          ('[{"name": "GPT"}]', "seats.json has a reviewer with no 'route'"), ('{oops', '')])
+def test_a_mistake_in_the_seat_list_is_said_in_a_sentence(root, seats, words, capsys):  # noqa: F811
     d = open_desk(root)
     (d.folder / 'seats.json').write_text(seats, encoding='utf-8')
     assert main(['--desk', str(d.folder), '--by', 'Muse', 'seats']) == 2
-    assert capsys.readouterr().err.startswith('Not done.')
+    said = capsys.readouterr().err
+    assert said.startswith('Not done.') and words in said
 
 
 @pytest.mark.skipif(not (shutil.which('node') and os.environ.get('NODE_PATH')), reason='needs Node and Playwright')

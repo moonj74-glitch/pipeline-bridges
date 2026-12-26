@@ -42,8 +42,12 @@ def load(desk: Path) -> list[dict]:
     """seats.json in the desk folder, if someone has made one, replaces the list above."""
     f = desk / 'seats.json'
     seats = json.loads(f.read_text(encoding='utf-8')) if f.is_file() else DEFAULT
-    names = [s['name'].casefold() for s in seats]
-    if len(set(names)) != len(names) or any(s['route'] not in (BOX, PASTE) for s in seats):
+    try:
+        names = [s['name'].casefold() for s in seats]
+        routes = {s['route'] for s in seats}
+    except KeyError as e:
+        raise ValueError(f'seats.json has a reviewer with no {e}.') from None
+    if len(set(names)) != len(names) or routes - {BOX, PASTE}:
         raise ValueError('seats.json has a repeated name or an unknown route.')
     return seats
 
