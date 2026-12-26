@@ -414,14 +414,15 @@ class Desk:
             self.pages(jobs)
         return {'new': new, 'returned': got, 'trouble': list(self.trouble)}
 
-    def groups(self, used=None):
+    def groups(self, used=None, went=None):
         """Files dropped together. A folder is one drop. Loose files that share a DESK- code are one drop.
         Otherwise one prompt with files beside it is one drop, and several lone prompts are separate drops.
         Gives (name, loose, files): loose is True for a drop made of loose files around a loose prompt.
         A loose prompt that already made a job is left out, so it is never sent again with a new file (DD-6).
-        So are the files that went with it, unless that prompt was changed since: then they belong to it again."""
+        So are the files that went with it, unless that prompt was changed since: then they belong to it again.
+        `went` names the prompt each used file went with (older records do not have it)."""
         found, loose, coded = [], [], {}
-        used = used or {}
+        used, went = used or {}, went or {}
         for f in sorted(self.drop.iterdir()):
             if f.name.startswith(('.', '~$')):
                 continue
@@ -435,9 +436,10 @@ class Desk:
                 loose.append(f)
         found = [(n, False, fs) for n, fs in found] + [(f'DESK-{c}', False, fs) for c, fs in coded.items()]
         done = [f for f in loose if self.used_file(f, used)]
-        changed = any(f.suffix.lower() in PLAIN and f.name in used and f not in done for f in loose)
+        changed = {f.name for f in loose if f.suffix.lower() in PLAIN and f.name in used and f not in done}
         spent = [f for f in done if f.suffix.lower() in PLAIN]
-        loose = [f for f in loose if f not in (spent if changed else done)]
+        back = [f for f in done if f not in spent and changed and went.get(f.name, min(changed)) in changed]
+        loose = [f for f in loose if f not in done or f in back]
         prompts = [f for f in loose if f.suffix.lower() in PLAIN]
         if spent and loose and not prompts:
             self.trouble.append(', '.join(f.name for f in loose) + ': the only prompt beside this ('
@@ -458,9 +460,9 @@ class Desk:
     def watch(self):
         try:
             w = json.loads((self.folder / WATCH).read_text(encoding='utf-8'))
-            return {'lists': dict(w.get('lists') or {}), 'used': dict(w.get('used') or {})}
+            return {k: dict(w.get(k) or {}) for k in ('lists', 'used', 'went')}
         except (OSError, ValueError, AttributeError):
-            return {'lists': {}, 'used': {}}
+            return {'lists': {}, 'used': {}, 'went': {}}
 
     def used_file(self, f, used):
         """True for a loose file, unchanged, that has already gone into a job (DD-6)."""
@@ -472,8 +474,8 @@ class Desk:
         made = []
         have = {j.code: j for j in self.jobs()}
         w = self.watch()
-        lists, used = {}, dict(w['used'])
-        for name, loose, files in self.groups(w['used']):
+        lists, used, went = {}, dict(w['used']), dict(w['went'])
+        for name, loose, files in self.groups(w['used'], w['went']):
             try:
                 if not all(self.still(f) for f in files):
                     continue
@@ -491,10 +493,11 @@ class Desk:
                     made.append(job.id)
                 if loose:  # these loose files have now made their job (or it was already there)
                     used.update((f.name, sha(f.read_bytes())) for f in files)
+                    went.update((f.name, p.name) for p in files if p.suffix.lower() in PLAIN for f in files)
             except (Refused, OSError, ValueError, KeyError) as e:  # same as jobs(): one bad job never stops the check
                 self.trouble.append(f'{name}: {e}')
         here = {f.name for f in self.drop.iterdir()} if self.drop.is_dir() else set()
-        keep = {'lists': lists, 'used': {n: h for n, h in used.items() if n in here}}
+        keep = {'lists': lists, **{k: {n: v for n, v in d.items() if n in here} for k, d in (('used', used), ('went', went))}}
         if keep != w:
             write_page(self.folder / WATCH, json.dumps(keep, indent=1, sort_keys=True) + '\n')
         return made
@@ -505,8 +508,7 @@ class Desk:
         def again(f):  # "job (1).txt" beside the same "job.txt": the phone's files were saved twice
             first = whole.get((f.parent, re.sub(r' ?\(\d+\)$', '', f.stem) + f.suffix), f)
             return first != f and first.read_bytes() == f.read_bytes()
-        files = [f for f in files if not again(f)]
-        prompts = [f for f in files if f.suffix.lower() in PLAIN]
+        prompts = [f for f in files if f.suffix.lower() in PLAIN and not again(f)]
         marked = [f for f in prompts if packet.RULE in f.read_text(encoding='utf-8-sig', errors='replace')]
         named = [f for f in prompts if f.stem.lower().startswith('prompt')]
         pick = marked or named or prompts
@@ -519,10 +521,11 @@ class Desk:
         if not d['prompt']:
             raise Refused('The prompt is empty.')
         material, seen = [], set()
+        listed = {safe_name(Path(x).stem, 100).casefold() + Path(x).suffix.lower() for x in d['files']}
         for f in files:
-            if f == pick[0]:
-                continue
             clean = safe_name(re.sub(r'^DESK-[0-9A-F]{6}\s*-?\s*', '', f.stem), 100) + f.suffix.lower()
+            if f == pick[0] or (again(f) and clean.casefold() not in listed):  # a copy the job names itself is a real file
+                continue
             size = f.stat().st_size
             if size > MAX_FILE or not size:
                 raise Refused(f'{f.name} is ' + ('empty.' if not size else 'larger than 100 MB.'))

@@ -40,6 +40,32 @@ def test_a_different_file_with_a_number_is_kept(root):  # noqa: F811
     assert len(d.jobs()[0].m['files']) == 2
 
 
+def test_two_named_files_with_the_same_contents_both_arrive(root):  # noqa: F811
+    d = open_desk(root)
+    names = ['a.txt', 'a (1).txt']
+    code = packet.fingerprint('Moon', 'Check it.', [packet.sha(b'same')] * 2, ['GPT'], False, 'Programming', [])
+    tag = f'DESK-{code[:6].upper()}'
+    (d.drop / f'{tag} job.txt').write_text('Title: Moon\nReviewers: GPT\nLane: Programming\nFiles: ' + ' | '.join(names)
+                                           + f'\nJob: JOB-20261226-{code[:6].upper()}\n--- PROMPT ---\nCheck it.\n', encoding='utf-8')
+    for n in names:
+        (d.drop / f'{tag} - {n}').write_bytes(b'same')
+    r = d.check()
+    assert len(r['new']) == 1 and not r['trouble']
+    assert sorted(f['name'] for f in d.jobs()[0].m['files']) == sorted(names)
+
+
+def test_a_changed_loose_prompt_takes_back_only_its_own_files(root):  # noqa: F811
+    d = open_desk(root)
+    for prompt, name in (('A', 'song.wav'), ('B', 'photo.png')):
+        (d.drop / f'{prompt}.txt').write_text(f'Job {prompt}.', encoding='utf-8')
+        (d.drop / name).write_bytes(name.encode())
+        assert len(d.check()['new']) == 1
+    for prompt, name in (('A', 'song.wav'), ('B', 'photo.png')):
+        (d.drop / f'{prompt}.txt').write_text(f'Job {prompt}, again.', encoding='utf-8')
+        r = d.check()
+        assert not r['trouble'] and [f['name'] for f in next(j for j in d.jobs() if j.id == r['new'][0]).m['files']] == [name]
+
+
 def test_ordinary_words_are_not_a_key_and_a_key_still_is():
     for words in ('see the risk-assessment-and-mitigation-plan', 'the desk-status-and-decisions-page'):
         assert not packet.SECRETS.search(words)
