@@ -440,17 +440,31 @@ class Desk:
         changed = {f.name for f in loose if f.suffix.lower() in PLAIN and f.name in used and f not in done}
         spent = [f for f in done if f.suffix.lower() in PLAIN]
         present = {f.name for f in loose}
-        # An attachment whose prompt is gone is an orphan: it must never be carried to an unrelated
-        # new prompt (fail closed), whether its bytes are unchanged or were edited. Warn, don't send.
-        orphan = [f for f in loose if f.suffix.lower() not in PLAIN and f.name in went and went[f.name] not in present]
-        # Deliberate reuse stays: an unchanged file comes back only with its own CHANGED prompt.
-        # Old records without a `went` mapping fail closed unless exactly one prompt changed.
-        back = [f for f in done if f not in spent and changed and went.get(f.name, min(changed)) in changed]
-        loose = [f for f in loose if (f not in done or f in back) and f not in orphan]
-        for f in orphan:
-            self.trouble.append(f'{f.name}: this went with "{went[f.name]}", which is no longer in 01 Drop, '
-                               'so it was not sent with any new prompt. Drop that prompt again to send it, '
-                               'or put the file in a folder with its own prompt.')
+        # A historical attachment is any non-prompt file the watch knows (in `used` OR in `went`),
+        # whatever its current bytes. It may travel only with its own explicitly CHANGED prompt
+        # (same watch identity); legacy no-went records attach only when exactly one prompt changed.
+        # Anything else is blocked — never grouped with an unrelated new prompt — and warned about.
+        back, blocked = [], []
+        for f in loose:
+            if f.suffix.lower() in PLAIN or (f.name not in used and f.name not in went):
+                continue
+            owner = went.get(f.name)
+            if owner is not None and owner in changed:
+                back.append(f)          # deliberate reuse: its own prompt was edited
+            elif owner is None and f in done and len(changed) == 1:
+                back.append(f)          # legacy record, unambiguous single changed prompt
+            else:
+                blocked.append(f)
+        loose = [f for f in loose if (f not in done or f in back) and f not in blocked]
+        for f in blocked:
+            owner = went.get(f.name)
+            if f in done and (owner is None or owner in present):
+                continue  # parked quietly: unchanged historical file, prompt present or legacy
+            why = (f'this went with "{owner}", which is not being re-sent'
+                   if owner is not None else
+                   'the record does not say which prompt this file went with')
+            self.trouble.append(f'{f.name}: {why}, so it was not sent with any new prompt. '
+                               'Edit that prompt in place to send it again, or put the file in a folder with its own prompt.')
         prompts = [f for f in loose if f.suffix.lower() in PLAIN]
         if spent and loose and not prompts:
             self.trouble.append(', '.join(f.name for f in loose) + ': the only prompt beside this ('

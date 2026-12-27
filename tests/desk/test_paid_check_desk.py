@@ -170,6 +170,93 @@ def test_an_old_record_without_went_fails_closed(root):  # noqa: F811
     assert next(j for j in d.jobs() if j.id == r['new'][0]).m['files'] == [], 'no went mapping -> fail closed'
 
 
+def test_an_edited_historical_attachment_stays_with_its_unchanged_prompt(root):  # noqa: F811
+    # Follow-up case 1: old prompt still present unchanged, its attachment edited, new unrelated
+    # prompt added -> the edited historical file must NOT join the new prompt; warn instead.
+    d = open_desk(root)
+    (d.drop / 'A.txt').write_text('Hear the song.', encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'sound')
+    assert len(d.check()['new']) == 1
+    (d.drop / 'song.wav').write_bytes(b'edited')
+    (d.drop / 'B.txt').write_text('Now find the beat.', encoding='utf-8')
+    r = d.check()
+    assert len(r['new']) == 1, r
+    assert next(j for j in d.jobs() if j.id == r['new'][0]).m['files'] == []
+    assert any('song.wav' in t and 'not sent' in t for t in r['trouble']), r['trouble']
+
+
+def test_a_legacy_edited_attachment_without_went_fails_closed(root):  # noqa: F811
+    # Follow-up case 2: legacy watch has the original digest in `used` but no `went` mapping;
+    # an edited historical file must not leak to a new prompt either.
+    d = open_desk(root)
+    (d.drop / 'A.txt').write_text('Hear the song.', encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'sound')
+    assert len(d.check()['new']) == 1
+    w = json.loads((d.folder / '.drop-watch.json').read_text(encoding='utf-8'))
+    w['went'] = {}
+    (d.folder / '.drop-watch.json').write_text(json.dumps(w), encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'edited')
+    (d.drop / 'B.txt').write_text('Now find the beat.', encoding='utf-8')
+    r = d.check()
+    assert len(r['new']) == 1, r
+    assert next(j for j in d.jobs() if j.id == r['new'][0]).m['files'] == []
+    assert any('song.wav' in t and 'not sent' in t for t in r['trouble']), r['trouble']
+
+
+def test_a_readded_prompt_name_does_not_reclaim_an_edited_attachment(root):  # noqa: F811
+    # Delete the prompt, re-add the same name changed, edit the attachment: ambiguous ownership.
+    d = open_desk(root)
+    (d.drop / 'A.txt').write_text('Hear the song.', encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'sound')
+    assert len(d.check()['new']) == 1
+    (d.drop / 'A.txt').unlink()
+    d.check()
+    (d.drop / 'A.txt').write_text('Changed words.', encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'edited')
+    r = d.check()
+    assert len(r['new']) == 1, r
+    assert next(j for j in d.jobs() if j.id == r['new'][0]).m['files'] == []
+
+
+def test_legacy_no_went_with_two_changed_prompts_fails_closed(root):  # noqa: F811
+    # min(changed) must not be relied on when more than one prompt changed. Two loose prompts made
+    # jobs in separate earlier checks; both are then edited -> no unambiguous reuse for a legacy file.
+    d = open_desk(root)
+    (d.drop / 'A.txt').write_text('Hear the song.', encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'sound')
+    assert len(d.check()['new']) == 1
+    (d.drop / 'A.txt').unlink(); (d.drop / 'song.wav').unlink()
+    (d.drop / 'B.txt').write_text('Second prompt.', encoding='utf-8')
+    assert len(d.check()['new']) == 1
+    (d.drop / 'B.txt').unlink()
+    # legacy watch: used digests present, went mapping removed (as old records lack it)
+    w = json.loads((d.folder / '.drop-watch.json').read_text(encoding='utf-8'))
+    w['went'] = {}
+    (d.folder / '.drop-watch.json').write_text(json.dumps(w), encoding='utf-8')
+    (d.drop / 'A.txt').write_text('Hear it again.', encoding='utf-8')   # two changed prompts
+    (d.drop / 'B.txt').write_text('Second prompt, edited.', encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'sound')
+    r = d.check()
+    for jid in r['new']:
+        names = [f['name'] for f in next(j for j in d.jobs() if j.id == jid).m['files']]
+        assert 'song.wav' not in names, 'legacy file must not attach ambiguously: ' + str(names)
+
+
+def test_legacy_no_went_with_one_changed_prompt_is_unambiguous_reuse(root):  # noqa: F811
+    # Control: legacy record, exactly one changed prompt -> the file may return to it (e3a01a4 rule).
+    d = open_desk(root)
+    (d.drop / 'A.txt').write_text('Hear the song.', encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'sound')
+    assert len(d.check()['new']) == 1
+    w = json.loads((d.folder / '.drop-watch.json').read_text(encoding='utf-8'))
+    w['went'] = {}
+    (d.folder / '.drop-watch.json').write_text(json.dumps(w), encoding='utf-8')
+    (d.drop / 'A.txt').write_text('Hear it again.', encoding='utf-8')
+    r = d.check()
+    assert len(r['new']) == 1, r
+    assert [f['name'] for f in next(j for j in d.jobs() if j.id == r['new'][0]).m['files']] == ['song.wav']
+
+
 def test_valid_pair_and_changed_prompt_reuse_still_work(root):  # noqa: F811
     # Positive control: a fresh prompt with its own attachment groups normally, and a CHANGED prompt
     # still reclaims its own files (deliberate reuse/edit is preserved).
