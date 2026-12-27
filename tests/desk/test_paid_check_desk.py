@@ -287,3 +287,16 @@ def test_a_mistake_in_the_seat_list_is_said_in_a_sentence(root, seats, words, ca
 def test_the_phone_page_repairs():
     done = subprocess.run(['node', str(HERE / 'phone_repairs.cjs')], cwd=ROOT, capture_output=True, text=True, encoding='utf-8', timeout=180)
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_two_new_prompts_go_alone_beside_an_old_file(root):  # noqa: F811
+    d = open_desk(root)
+    (d.drop / 'review song.txt').write_text('Review it.', encoding='utf-8')
+    (d.drop / 'my song.docx').write_bytes(b'words')
+    assert len(d.check()['new']) == 1
+    (d.drop / 'review song.txt').unlink()
+    (d.drop / 'guitar.txt').write_text('Which guitar?', encoding='utf-8')
+    (d.drop / 'drums.txt').write_text('Which drums?', encoding='utf-8')
+    r = d.check()
+    assert len(r['new']) == 2 and any('my song.docx' in t for t in r['trouble']), r
+    assert all(j.m['files'] == [] for j in d.jobs() if j.id in r['new'])
