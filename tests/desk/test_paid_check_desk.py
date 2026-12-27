@@ -114,16 +114,76 @@ def test_the_files_of_a_finished_loose_job_do_not_join_the_next_one(root):  # no
 
 
 @pytest.mark.parametrize('new', ['C.txt', 'A.txt'])
-def test_a_new_prompt_gets_the_file_whose_old_prompt_is_gone(root, new):  # noqa: F811
+def test_a_new_prompt_does_not_get_the_file_whose_old_prompt_is_gone(root, new):  # noqa: F811
+    # PRG-VIBE-20261227-01: an orphan attachment (its prompt was removed) must never be carried to an
+    # unrelated new prompt; the new prompt is built alone and the orphan gets an actionable warning.
+    # Exception: if the SAME prompt name returns changed, that is deliberate reuse and it reclaims its file.
     d = open_desk(root)
     (d.drop / 'A.txt').write_text('Hear the song.', encoding='utf-8')
     (d.drop / 'song.wav').write_bytes(b'sound')
     assert len(d.check()['new']) == 1
     (d.drop / 'A.txt').unlink()
-    assert d.check() == {'new': [], 'returned': [], 'trouble': []}
+    r = d.check()
+    assert r['new'] == [] and any('song.wav' in t and 'not sent' in t for t in r['trouble']), r
     (d.drop / new).write_text('Now find the beat.', encoding='utf-8')
     r = d.check()
+    assert len(r['new']) == 1, r
+    # Even the same prompt name re-added after deletion is ambiguous ownership: the watch no longer
+    # records it as used, so the old attachment fail-closed stays out (deliberate reuse = editing the
+    # prompt while it stays in the drop, covered by test_the_files_of_a_finished_loose_job...).
+    files = [f['name'] for f in next(j for j in d.jobs() if j.id == r['new'][0]).m['files']]
+    assert files == [], 'a re-added prompt must not silently reclaim the old attachment'
+    if new != 'A.txt':
+        assert any('song.wav' in t and 'not sent' in t for t in r['trouble']), r['trouble']
+
+
+def test_a_modified_orphan_is_not_carried_to_a_new_prompt(root):  # noqa: F811
+    # The went mapping survives a byte edit; used_file() no longer matches, but the file is still
+    # a known orphan and must not join the new prompt.
+    d = open_desk(root)
+    (d.drop / 'A.txt').write_text('Hear the song.', encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'sound')
+    assert len(d.check()['new']) == 1
+    (d.drop / 'A.txt').unlink()
+    (d.drop / 'song.wav').write_bytes(b'edited sound')
+    (d.drop / 'C.txt').write_text('Now find the beat.', encoding='utf-8')
+    r = d.check()
+    assert len(r['new']) == 1, r
+    assert next(j for j in d.jobs() if j.id == r['new'][0]).m['files'] == []
+    assert any('song.wav' in t and 'not sent' in t for t in r['trouble']), r['trouble']
+
+
+def test_an_old_record_without_went_fails_closed(root):  # noqa: F811
+    # Historical watch entries have no `went` mapping: without explicit association the used file
+    # must not join a brand-new unrelated prompt.
+    d = open_desk(root)
+    (d.drop / 'A.txt').write_text('Hear the song.', encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'sound')
+    assert len(d.check()['new']) == 1
+    w = json.loads((d.folder / '.drop-watch.json').read_text(encoding='utf-8'))
+    w['went'] = {}
+    (d.folder / '.drop-watch.json').write_text(json.dumps(w), encoding='utf-8')
+    (d.drop / 'A.txt').unlink()
+    (d.drop / 'C.txt').write_text('Now find the beat.', encoding='utf-8')
+    r = d.check()
+    assert len(r['new']) == 1, r
+    assert next(j for j in d.jobs() if j.id == r['new'][0]).m['files'] == [], 'no went mapping -> fail closed'
+
+
+def test_valid_pair_and_changed_prompt_reuse_still_work(root):  # noqa: F811
+    # Positive control: a fresh prompt with its own attachment groups normally, and a CHANGED prompt
+    # still reclaims its own files (deliberate reuse/edit is preserved).
+    d = open_desk(root)
+    (d.drop / 'A.txt').write_text('Hear the song.', encoding='utf-8')
+    (d.drop / 'song.wav').write_bytes(b'sound')
+    assert len(d.check()['new']) == 1
+    (d.drop / 'A.txt').write_text('Hear the song again.', encoding='utf-8')  # changed prompt
+    r = d.check()
     assert [f['name'] for f in next(j for j in d.jobs() if j.id == r['new'][0]).m['files']] == ['song.wav']
+    (d.drop / 'B.txt').write_text('A fresh job.', encoding='utf-8')
+    (d.drop / 'beat.wav').write_bytes(b'beat')
+    r = d.check()
+    assert [f['name'] for f in next(j for j in d.jobs() if j.id == r['new'][0]).m['files']] == ['beat.wav']
 
 
 @pytest.mark.parametrize('seats, words', [('[{"name": "GPT", "route": "box"}, {"name": "GPT", "route": "box"}]', 'repeated name'),

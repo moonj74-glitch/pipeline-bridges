@@ -419,7 +419,8 @@ class Desk:
         Otherwise one prompt with files beside it is one drop, and several lone prompts are separate drops.
         Gives (name, loose, files): loose is True for a drop made of loose files around a loose prompt.
         A loose prompt that already made a job is left out, so it is never sent again with a new file (DD-6).
-        So are the files that went with it, for as long as it is there: once it is changed or gone, a new prompt gets them.
+        So are the files that went with it, unless that prompt was changed since: then they belong to it again.
+        A file whose prompt is gone is an orphan: it is never carried to an unrelated new prompt, only warned about.
         `went` names the prompt each used file went with (older records do not have it)."""
         found, loose, coded = [], [], {}
         used, went = used or {}, went or {}
@@ -438,10 +439,18 @@ class Desk:
         done = [f for f in loose if self.used_file(f, used)]
         changed = {f.name for f in loose if f.suffix.lower() in PLAIN and f.name in used and f not in done}
         spent = [f for f in done if f.suffix.lower() in PLAIN]
-        fresh = [f for f in loose if f.suffix.lower() in PLAIN and f not in done]
-        there = {f.name for f in spent}
-        back = [f for f in done if fresh and f not in spent and (went[f.name] not in there if f.name in went else changed)]
-        loose = [f for f in loose if f not in done or f in back]
+        present = {f.name for f in loose}
+        # An attachment whose prompt is gone is an orphan: it must never be carried to an unrelated
+        # new prompt (fail closed), whether its bytes are unchanged or were edited. Warn, don't send.
+        orphan = [f for f in loose if f.suffix.lower() not in PLAIN and f.name in went and went[f.name] not in present]
+        # Deliberate reuse stays: an unchanged file comes back only with its own CHANGED prompt.
+        # Old records without a `went` mapping fail closed unless exactly one prompt changed.
+        back = [f for f in done if f not in spent and changed and went.get(f.name, min(changed)) in changed]
+        loose = [f for f in loose if (f not in done or f in back) and f not in orphan]
+        for f in orphan:
+            self.trouble.append(f'{f.name}: this went with "{went[f.name]}", which is no longer in 01 Drop, '
+                               'so it was not sent with any new prompt. Drop that prompt again to send it, '
+                               'or put the file in a folder with its own prompt.')
         prompts = [f for f in loose if f.suffix.lower() in PLAIN]
         if spent and loose and not prompts:
             self.trouble.append(', '.join(f.name for f in loose) + ': the only prompt beside this ('
