@@ -5,6 +5,8 @@
     py -m pipeline_bridges.suite check [P12 [its own arguments]]     the small checking programs in Dropbox
     py -m pipeline_bridges.suite window        the same tools with buttons, for Jason
 
+From any other folder: py C:\\Users\\jason\\api-programs\\pipeline-bridges\\tools.py list
+
 It finds the tool, gives it the right Python and the shared transcriber, and passes back its output and exit code.
 A command that can spend money is refused unless --jason-said-yes comes right after the tool's name: only for a run
 Jason has approved himself. Your own folder stays the working folder. Claude Code PC seat (claude-opus-5-6).
@@ -30,6 +32,8 @@ TOOLS = {
     "shotlist": (ROOT / "shotlist-maker", "shotlist_maker", "lyrics to a timed shot list",
                  {"check", "export", "usage", "--dry-run"}),
     "lyric-timer": (ROOT / "lyric-timer", "lyric_timer", "song and lyrics to timed lyrics", None),
+    "song-catcher": (HOME / "CodeTests" / "song-catcher", "tools/listen.js",
+                     "one sound file to MIDI, tab, chords and sheet music", None),
     "draft-stills": (ROOT / "draft-stills", "draft_stills", "shot list to draft pictures", "--run"),
     "animator": (ROOT / "offline-music-animator-v2", "music-video.js", "pictures and song to video", "--run"),
     "lipsync": (HOME / "CodeTests" / "lip-sync-studio", "lipsync", "cartoon lip-sync shots", None),

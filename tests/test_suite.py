@@ -1,5 +1,7 @@
 """The one launcher: money needs Jason's yes, and each tool gets its own setup. Nothing real is started."""
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -66,3 +68,15 @@ def test_the_song_chain_and_the_launcher_use_the_same_folders():
     for key, tool in (("shotlist_maker", "shotlist"), ("lyric_timer", "lyric-timer"), ("draft_stills", "draft-stills"),
                       ("offline_music_animator", "animator"), ("lip_sync_studio", "lipsync")):
         assert Path(DEFAULT_TOOL_PATHS[key]).name == suite.TOOLS[tool][0].name
+
+
+def test_it_starts_from_any_folder(tmp_path):
+    start = Path(suite.__file__).resolve().parents[1] / "tools.py"
+    r = subprocess.run([sys.executable, str(start), "list", "--json"], cwd=tmp_path, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert {row["tool"] for row in json.loads(r.stdout)} == set(suite.TOOLS)
+
+
+def test_song_catcher_is_free_and_runs_its_own_file(started):
+    assert suite.main(["song-catcher", "song.wav", "out", "--band"]) == 7
+    assert started[-1][0][0] == "node" and Path(started[-1][0][1]).name == "listen.js"
