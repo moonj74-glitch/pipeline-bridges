@@ -38,6 +38,8 @@ CHECKS = ["P28 e-book note links", "P30 e-book accessibility", "P29 store listin
           "P25 Bible quotes in a manuscript", "P26 quotes that may need permission", "P33 fonts",
           "P23 fake-motion flags in notes", "P31 release codes", "P13 prompt labels", "P14 filing"]
 
+HEARD = {"One voice or instrument alone": [], "A finished song with a band": ["--band"]}
+
 TOOLS = [
     ("RECORDINGS", [
         dict(tool="recordings", title="Plaud recordings", does="Your Plaud recordings and their text, in a page. Search, name the speakers, save as Word.",
@@ -71,6 +73,9 @@ TOOLS = [
              fields=[("shot", "The shot folder", "folder", "")], go=["{shot}"], saves="{shot}\\output"),
         dict(tool="lipsync-queue", title="Check a list of lip-sync shots", does="Looks over a queue file before anything is made.",
              fields=[("queue", "The queue file", "file", "*.json")], go=["{queue}", "--dry-run"]),
+        dict(tool="song-catcher", title="Notes, tab and chords from a sound", does="A tune or a song to a tab, chords, sheet music and MIDI. A first draft to correct.",
+             fields=[("sound", "The sound file", "file", SOUND), ("kind", "What it is", "choice", list(HEARD))],
+             go=["{sound}", "{out}\\Song Catcher", "{kind}"], means=HEARD),
         dict(tool="effects", title="Sound effect", does="Puts one effect on a WAV file and saves a new one.",
              fields=[("sound", "The WAV file", "file", WAV), ("effect", "The effect", "choice", EFFECTS)],
              go=["{sound}", "{out}\\With {effect}.wav", "{effect}"], means=MEANS),

@@ -32,7 +32,7 @@ TOOLS = {
     "shotlist": (ROOT / "shotlist-maker", "shotlist_maker", "lyrics to a timed shot list",
                  {"check", "export", "usage", "--dry-run"}),
     "lyric-timer": (ROOT / "lyric-timer", "lyric_timer", "song and lyrics to timed lyrics", None),
-    "song-catcher": (HOME / "CodeTests" / "song-catcher", "tools/listen.js",
+    "song-catcher": (HOME / "CodeTests" / "song-catcher-private", "tools/listen.js",
                      "one sound file to MIDI, tab, chords and sheet music", None),
     "draft-stills": (ROOT / "draft-stills", "draft_stills", "shot list to draft pictures", "--run"),
     "animator": (ROOT / "offline-music-animator-v2", "music-video.js", "pictures and song to video", "--run"),
