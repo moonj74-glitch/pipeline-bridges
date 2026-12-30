@@ -142,6 +142,7 @@ def _preflight(args: argparse.Namespace) -> dict:
         JobStore(args.job).update(
             "preflight", "validate", mutate,
             details={"ok": report["ok"], "stage": args.stage, "output": output},
+            expected_revision=job["revision"],
         )
     return {
         "status": "ok" if report["ok"] else "failed",
@@ -162,7 +163,7 @@ def _timeline(args: argparse.Namespace) -> dict:
 
 
 def _motion_check(args: argparse.Namespace) -> dict:
-    with open(args.plan, encoding="utf-8") as f:
+    with open(args.plan, encoding="utf-8-sig") as f:
         plan = json.load(f)
     report = check_plan(plan, verify_sources=not args.skip_source_hashes)
     report["status"] = "ok" if report["ok"] else "failed"

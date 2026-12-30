@@ -34,7 +34,7 @@ def fingerprint(title: str, prompt: str, file_hashes, seats, outside: bool, lane
 def read_drop(text: str, name: str) -> dict:
     """A drop is either plain words, or a few 'Name: value' lines above a rule and the prompt below it."""
     text = tidy(text)
-    head, rule, body = text.partition('\n' + RULE + '\n')
+    head, rule, body = (text + '\n').partition('\n' + RULE + '\n')
     fields, sources = {}, []
     if rule:
         for line in head.splitlines():

@@ -210,7 +210,7 @@ def check_plan(plan: dict, verify_sources: bool = True) -> dict:
         if not isinstance(shot, dict):
             errors.append(f"shot {n + 1}: must be an object, not {type(shot).__name__}")
             continue
-        sid = str(shot.get("id") or f"shot {n + 1}")
+        sid = str(shot["id"]) if shot.get("id") not in (None, "") else f"shot {n + 1}"
         label = f"shot {sid}"
         if sid in classes:
             errors.append(f"{label}: the same shot id is used twice")
