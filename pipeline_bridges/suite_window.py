@@ -7,6 +7,7 @@ import ctypes
 import json
 import os
 import queue
+import re
 import socket
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import time
 import tkinter as tk
 import webbrowser
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tkinter import filedialog, messagebox, ttk
 
 from . import suite
@@ -127,9 +128,7 @@ def fill(template, values: dict) -> list:
             filled = fill(part, values)
             words += filled if all(filled) else []
         else:
-            for name, value in values.items():
-                part = part.replace("{" + name + "}", value)
-            words.append(part)
+            words.append(re.sub(r"\{(\w+)\}", lambda m: values.get(m[1], m[0]), part))
     return words
 
 
@@ -200,7 +199,8 @@ def open_program(job: dict) -> str:
             if "port" in job:
                 return "It is taking too long to start. Try again in a minute."
     if "page" in job:
-        webbrowser.open(job["page"])
+        if not webbrowser.open(job["page"]):
+            return "Could not open the page in your browser."
     if "page" in job or "port" in job:
         return "It is open in your browser."
     return "Starting. It has its own window."
@@ -325,6 +325,9 @@ class Window:
         if paid and not messagebox.askyesno("This costs money", f"{self.job['title']} will use your paid AI account.\n\n"
                                             "Run the free check first to see the cost.\n\nDo it now?", default="no", icon="warning"):
             return
+        for name, _, kind, _ in self.job.get("fields", []):
+            if kind in ("file", "folder") and values[name] and not PureWindowsPath(values[name]).is_absolute():
+                values[name] = os.path.abspath(values[name])
         values = {n.rstrip("?"): v for n, v in values.items()}
         self.out = None
         self.results["state"] = "disabled"
@@ -339,8 +342,15 @@ class Window:
             b["state"] = "disabled"
         self.stop["state"] = "normal"
         self.stopped = False
-        self.child = begin(line(self.job["tool"], meant(fill(template, values), self.job.get("means", {})), paid), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        try:
+            self.child = begin(line(self.job["tool"], meant(fill(template, values), self.job.get("means", {})), paid), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        except OSError as exc:
+            for button in self.buttons:
+                button["state"] = "normal"
+            self.stop["state"] = "disabled"
+            self.state["text"] = f"It did not start: {exc}"
+            return
         threading.Thread(target=self.listen, args=(self.child,), daemon=True).start()
 
     def listen(self, child):
@@ -353,12 +363,19 @@ class Window:
         for b in self.buttons:
             b["state"] = "normal"
         self.stop["state"] = "disabled"
+        if self.job.get("tool") == "song-catcher" and code == 0 and not self.stopped:
+            if not self.out or not any(p.is_file() for p in (self.out / "Song Catcher").rglob("*")):
+                self.results["state"] = "disabled"
+                self.state["text"] = "Song Catcher exited without producing any files."
+                return
         if "saves" in self.job:  # the studio names its own new folder on its last line
             try:
                 self.out = Path(json.loads(self.text.get("1.0", "end").strip().splitlines()[-1])["folder"])
             except (ValueError, IndexError, KeyError, TypeError):
                 pass
-        if self.out and self.out.is_dir() and any(self.out.iterdir()):
+        if "saves" in self.job and (code != 0 or self.stopped):
+            self.results["state"] = "disabled"
+        elif self.out and self.out.is_dir() and any(self.out.iterdir()):
             self.results["state"] = "normal"
         self.state["text"] = ending(code, self.text.get("1.0", "end"), self.stopped)
 

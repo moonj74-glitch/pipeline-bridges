@@ -17,7 +17,10 @@ def parse_time(value: object) -> float | None:
     else:
         text = str(value).strip()
         try:
-            parts = [float(part) for part in text.split(":")]
+            fields = text.split(":")
+            if any(not field.strip().isdecimal() for field in fields[:-1]):
+                raise ValueError
+            parts = [float(part) for part in fields]
         except ValueError as exc:
             raise ValueError(f"Invalid time: {value!r}") from exc
         if not 1 <= len(parts) <= 3 or any(not math.isfinite(part) or part < 0 for part in parts):

@@ -69,6 +69,8 @@ def write_new(path: Path, data: bytes):
         except OSError:  # a drive with no hard links
             if path.exists():
                 return path.read_bytes() == data
+            if os.name != 'nt':  # POSIX rename would replace a competing writer
+                raise
             os.rename(temp, path)
             return True
     finally:

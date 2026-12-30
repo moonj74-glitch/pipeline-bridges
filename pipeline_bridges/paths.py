@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -82,6 +83,11 @@ def approved_path(raw: str | os.PathLike[str], *, exists: bool | None, folder: b
         raise ValueError("Use an absolute local path on C: outside OneDrive.")
     if ":" in text[2:] or ".." in p.parts or any(part.endswith((" ", ".")) for part in p.parts):
         raise ValueError("Use a normal absolute path without '..', extra colons, or trailing spaces/dots.")
+    for part in p.parts[1:]:
+        stem = part.partition(".")[0].rstrip().upper()
+        if (re.search(r'[<>"/\\|?*\x00-\x1f]', part)
+                or re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]", stem)):
+            raise ValueError(f"Invalid Windows file name: {part}")
     if "onedrive" in text.lower():
         raise ValueError("OneDrive paths are not allowed.")
     if not _within_root_lexical(p):

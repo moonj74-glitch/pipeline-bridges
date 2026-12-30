@@ -478,6 +478,8 @@ class JobStore:
         last_line_end_seconds: float | None = None,
         jason_review_note: str | None = None,
     ) -> dict:
+        if jason_review_note is not None and not jason_review_note.strip():
+            raise ValueError("The timing review note cannot be blank")
         if duration_seconds is None and last_line_end_seconds is None and not jason_review_note:
             raise ValueError("Give a timing value or Jason's review note")
         for name, value in (("duration", duration_seconds), ("last line end", last_line_end_seconds)):

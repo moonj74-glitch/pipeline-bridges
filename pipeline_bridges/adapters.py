@@ -505,8 +505,8 @@ def _payload_status(command: Command, payload: dict, for_run: bool) -> str:
             raise ValueError("Lip Sync result omitted completed/not_run arrays")
         if failed:
             return "partial" if completed else "failed"
-        if not completed and not_run:
-            return "failed"
+        if not_run:
+            return "partial" if completed else "failed"
     if command.tool == "shotlist" and for_run:
         songs = payload.get("songs", [])
         statuses = [song.get("status") for song in songs if isinstance(song, dict)]
@@ -739,7 +739,7 @@ def _apply_success(
                 if queue_id == failed_id:
                     clip["status"] = "RENDER_FAILED__PARTIAL_OUTPUT_PRESERVED"
                 elif queue_id in not_run:
-                    clip["status"] = "NOT_RUN__STOPPED_AFTER_FAILURE"
+                    clip["status"] = "NOT_RUN__STOPPED_AFTER_FAILURE" if failed_id else "NOT_RUN"
             states = {clip["status"] for clip in matching}
             shot["status"] = (
                 "lipsync_rendered_test_only_not_approved" if states == {"RENDERED__TEST_ONLY__NOT_APPROVED"}

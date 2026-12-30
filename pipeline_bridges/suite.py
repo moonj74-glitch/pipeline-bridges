@@ -109,12 +109,12 @@ def checks() -> dict:
     for folder in SURGE.glob("PROGRAM P*") if SURGE.is_dir() else ():
         number = re.match(r"PROGRAM (P\d+|PACKAGER-01) - ", folder.name)
         scripts = [p for p in folder.glob("*.py") if not re.match(r"(test|make|mutation|sample|crosscheck|synthetic)_", p.name)]
-        if number and len(scripts) == 1:
+        if number and folder.is_dir():
             version = re.search(r"\bv(\d+(?:\.\d+)*)", folder.name)
             rank = [int(n) for n in version[1].split(".")] if version else [1]
             if number[1] not in found or rank > found[number[1]][0]:
-                found[number[1]] = (rank, scripts[0], folder.name.split(" - ")[1])
-    return {n: found[n][1:] for n in sorted(found)}
+                found[number[1]] = (rank, scripts[0] if len(scripts) == 1 else None, folder.name.split(" - ")[1])
+    return {n: found[n][1:] for n in sorted(found) if found[n][1] is not None}
 
 
 def main(argv=None) -> int:
