@@ -23,6 +23,7 @@ import re
 import struct
 import sys
 import time
+import uuid
 from pathlib import Path
 
 from . import paths
@@ -30,6 +31,7 @@ from . import paths
 CLIPS = {".mp4", ".mov", ".webm"}
 RECORD = "CLIP CATCHER - Record.txt"
 SETTLED = 10  # seconds without a change before a download counts as finished
+BOXES = {b"ftyp", b"mdat", b"moov", b"free", b"skip", b"wide", b"uuid"}  # what an mp4 or mov can begin with
 
 
 def videos_root() -> Path:
@@ -44,9 +46,22 @@ def plain(path: Path) -> bool:
         return False
 
 
-def extra_block(path: Path) -> int:
-    """Bytes of origin information ("uuid" blocks) that Kling's download adds. The size on its own page leaves them out."""
-    total, at, size = 0, 0, path.stat().st_size
+def settled(path: Path) -> bool:
+    """Nobody is still writing it. shortcut: only Windows can say that a program has it open to write; elsewhere a paused download passes."""
+    if time.time() - path.stat().st_mtime <= SETTLED:
+        return False
+    if os.name == "nt":
+        import _winapi
+        try:  # open to read, and let nobody write (share mode 1): refused when a writer has it
+            _winapi.CloseHandle(_winapi.CreateFile(str(path), _winapi.GENERIC_READ, 1, 0, _winapi.OPEN_EXISTING, 0, 0))
+        except OSError:
+            return False
+    return True
+
+
+def extra_block(path: Path) -> tuple[int, bool]:
+    """(bytes of origin information, cut short). Kling's download adds "uuid" blocks, which the size on its own page leaves out."""
+    total, at, size, first = 0, 0, path.stat().st_size, None
     with path.open("rb") as f:
         while at + 8 <= size:
             f.seek(at)
@@ -54,18 +69,25 @@ def extra_block(path: Path) -> int:
             length, kind = struct.unpack(">I4s", head[:8])
             if length == 1 and len(head) == 16:
                 length = struct.unpack(">Q", head[8:])[0]
-            if length < 8:  # 0 means "to the end"; anything else is not a video box
+            first = first or kind
+            if length == 0:  # "to the end of the file"
+                length = size - at
+            if length < 8:  # not a video box
                 break
             total += length if kind == b"uuid" else 0
             at += length
-    return total if at == size else 0
+    return total if at == size else 0, at != size and first in BOXES
 
 
 def read_list(path: Path) -> tuple[list, list]:
     """One clip list -> (rows of (size, target), problems)."""
     rows, problems, folder = [], [], None
-    for number, line in enumerate(path.read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1):
-        to, row = re.match(r"\s*TO:\s*(.+?)\s*$", line), re.match(r"\s*([\d,]+)\s*\|\s*(.+?)\s*$", line)
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("a letter in it cannot be read; save the list as UTF-8") from None
+    for number, line in enumerate(text.splitlines(), 1):
+        to, row = re.match(r"\s*TO:\s*(.*?)\s*$", line), re.match(r"\s*([\d,]+)\s*\|\s*(.+?)\s*$", line)
         try:
             if to:
                 folder = None
@@ -89,7 +111,10 @@ def read_list(path: Path) -> tuple[list, list]:
 
 def copy(source: Path, target: Path) -> str:
     """Copy, read the copy back, and only then give it its name. Returns its SHA-256."""
-    part = target.with_name(f"~{target.name}.tmp")  # Dropbox leaves ~*.tmp alone
+    before = source.stat()
+    if not settled(source):
+        raise OSError("the download is still changing")
+    part = target.with_name(f"~clip {uuid.uuid4().hex}.tmp")  # short, and Dropbox leaves ~*.tmp alone
     digest = hashlib.sha256()
     with part.open("xb") as out:
         try:
@@ -100,6 +125,9 @@ def copy(source: Path, target: Path) -> str:
             out.flush()
             os.fsync(out.fileno())
             out.close()
+            after = source.stat()
+            if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
+                raise OSError("the download changed while it was copied")
             if paths.sha256(part) != digest.hexdigest():
                 raise OSError("the copy did not match the original")
             os.link(part, target)  # unlike a rename, this fails on every system when the name is taken
@@ -109,8 +137,8 @@ def copy(source: Path, target: Path) -> str:
     return digest.hexdigest()
 
 
-def one_pass(lists: Path, downloads: Path, run: bool) -> tuple[list, list, list]:
-    """Returns (copied or would copy, needs a look, clips on no list)."""
+def one_pass(lists: Path, downloads: Path, run: bool, record: str | None = None) -> tuple[list, list, list]:
+    """Returns (copied or would copy, needs a look, clips on no list). record: what the record says so far."""
     rows, problems = {}, []
     for path in sorted(lists.glob("CLIP LIST - *.txt")):
         try:
@@ -119,27 +147,34 @@ def one_pass(lists: Path, downloads: Path, run: bool) -> tuple[list, list, list]
             found, wrong = [], [f"{path.name}: {exc}"]
         problems += wrong
         for size, target in found:
-            if rows.setdefault(target, size) != size:
-                problems.append(f"{target.name}: two lists give it a different size")
-                rows[target] = None
-    clips = []
+            rows.setdefault(target, set()).add(size)
+    clips, broken = [], set()
     for p in sorted(downloads.iterdir()):
-        if p.suffix.lower() in CLIPS and plain(p) and time.time() - p.stat().st_mtime > SETTLED:
-            size = p.stat().st_size
-            clips.append((p, {size, size - extra_block(p)}))
-    fitting = {target: [p for p, sizes in clips if size in sizes and p.suffix.lower() == target.suffix.lower()]
-               for target, size in rows.items()}
+        if p.suffix.lower() in CLIPS and plain(p) and settled(p):
+            size, (extra, cut) = p.stat().st_size, extra_block(p)
+            clips.append((p, {size, size - extra}))
+            if cut:
+                broken.add(p)
+    fitting = {target: [p for p, sizes in clips if sizes & wanted and p.suffix.lower() == target.suffix.lower()]
+               for target, wanted in rows.items()}
     done = []
     for target, fits in fitting.items():
+        if len(rows[target]) > 1:
+            problems.append(f"{target.name}: the lists give it more than one size")
+            continue
         if not fits:
             continue  # not here yet
         if target.exists():
             if not any(target.stat().st_size == p.stat().st_size and paths.sha256(target) == paths.sha256(p) for p in fits):
                 problems.append(f"{target.name}: this name is already used by another file; nothing was copied")
+            elif record is not None and f" | {target.name} | " not in record and f" | {target.name}: " not in record:
+                problems.append(f"{target.name}: the same clip is already there, but this record did not have it")
         elif any(set(fits) & set(other) for name, other in fitting.items() if name != target):
             problems.append(f"{target.name}: a download fits this line and another one, so a person must choose")
         elif len(fits) > 1 and len({paths.sha256(p) for p in fits}) > 1:
             problems.append(f"{target.name}: {len(fits)} different downloads have this size, so a person must choose")
+        elif broken & set(fits):
+            problems.append(f"{target.name}: the download is not a whole video; get it again")
         else:
             try:
                 check = copy(fits[0], target) if run else ""
@@ -175,7 +210,7 @@ def main(argv=None) -> int:
         record = paths.approved_path(lists / RECORD, exists=None)  # before anything is copied
     except (ValueError, OSError) as exc:
         p.error(str(exc))
-    done, problems, strangers = one_pass(lists, downloads, a.run)
+    done, problems, strangers = one_pass(lists, downloads, a.run, record.read_text(encoding="utf-8") if record.exists() else "")
     if a.run:
         note(record, done, problems)
     for title, lines in (("COPIED" if a.run else "WOULD COPY", done), ("NEEDS A LOOK", problems),

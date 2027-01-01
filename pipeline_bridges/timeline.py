@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 from . import SCHEMA_VERSION, SIGNED_BY
@@ -52,7 +53,7 @@ def _read_hashed_json(entry: dict) -> tuple[dict, Path, str]:
 
 def _safe_filename(shot: object, index: int) -> str:
     """Match draft-stills core.py: enumeration index plus normalized shot id."""
-    number = re.sub(r"[^\w-]+", "_", str(shot)).strip("_") or "shot"
+    number = re.sub(r"[^\w-]+", "_", unicodedata.normalize("NFC", str(shot))).strip("_") or "shot"
     return f"{index:03d}_{number}.png"
 
 
