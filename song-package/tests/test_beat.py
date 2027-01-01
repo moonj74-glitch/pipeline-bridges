@@ -7,13 +7,13 @@ import numpy as np
 import pytest
 from made_up_band import play
 
-from song_package.beat import bars, place
+from song_package.beat import _page, bars, place
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs FFmpeg")
 
 
 def judge(path, seed, beats=4, **how):
-    """"right", "wrong" or "not certain". Right: nine of ten true bar lines fall on a bar line that was found."""
+    """Right: nine of ten true bar lines fall on a bar line that was found. Or the others lie in a stretch that it calls unclear."""
     at, changes, bpm = play(path, seed, beats=beats, **how)
     r = np.random.default_rng(seed)
     heard = [t + r.normal(0, .05) for t in changes if r.random() < .85] + list(r.uniform(0, at[-1], len(changes) // 5))
@@ -21,15 +21,17 @@ def judge(path, seed, beats=4, **how):
     if grid is None:
         assert why
         return "not certain"
-    d = place(grid, at[:-1:beats]) / beats
-    return "right" if (np.abs(d - np.round(d)) * beats < .3).mean() > .9 else "wrong"
+    d = place(grid, at[:-1]) / beats
+    good = np.abs(d - np.round(d)) * beats < .3
+    named = np.array([any(a - 8 <= t <= b + 8 for a, b in grid["weak"]) for t in at[:-1]])
+    return "right" if good.mean() > .9 else "right, but for the stretch it names" if good[~named].mean() > .95 else "wrong"
 
 
-@pytest.mark.parametrize("how, least", [({}, 3), ({"drums": False}, 4), ({"moving": 0}, 3), ({"early": .5}, 0), ({"beats": 3}, 3), ({"half": .7}, 0)],
-                         ids=["moving tempo", "no drums", "steady", "chords come early", "waltz", "chords inside the bar"])
+@pytest.mark.parametrize("how, least", [({}, 3), ({"drums": False}, 4), ({"moving": 0}, 3), ({"early": .5}, 0), ({"beats": 3}, 3), ({"half": .7}, 0), ({"odd": 1}, 3)],
+                         ids=["moving tempo", "no drums", "steady", "chords come early", "waltz", "chords inside the bar", "one odd bar"])
 def test_bars_of_a_band(tmp_path, how, least):
     got = [judge(tmp_path / "a.wav", seed, **how) for seed in range(4)]
-    assert "wrong" not in got and got.count("right") >= least, got
+    assert "wrong" not in got and sum(g.startswith("right") for g in got) >= least, got
 
 
 def test_when_the_music_does_not_tell_it_says_so(tmp_path):
@@ -40,8 +42,8 @@ def test_when_the_music_does_not_tell_it_says_so(tmp_path):
 def test_the_person_can_say_where_a_bar_begins(tmp_path):
     at, _, bpm = play(tmp_path / "a.wav", 3, half=1, early=.5)
     for bar in (0, 10):
-        grid, _ = bars(tmp_path / "a.wav", [], 4, round(bpm), float(at[bar * 4]) + .05)
-        d = place(grid, at[:-1:4]) / 4
+        grid, _ = bars(tmp_path / "a.wav", [], 4, round(bpm), float(at[bar]) + .05)
+        d = place(grid, at[:-1]) / 4
         assert (np.abs(d - np.round(d)) * 4 < .3).mean() > .9
 
 
@@ -55,5 +57,10 @@ def test_silence_noise_and_very_short_sounds(tmp_path, seconds, loud):
 
 
 def test_places_before_after_and_between_the_beats():
-    grid = {"beats": np.array([1.0, 2.0, 3.0, 5.0]), "first": 1}
-    assert place(grid, [0, 1, 2.5, 4, 7]).tolist() == [-2, -1, .5, 1.5, 3]
+    grid = {"beats": np.array([1.0, 2.0, 3.0, 5.0]), "at": _page([3, 0, 1, 2], 4)}
+    assert place(grid, [0, 1, 2.5, 4, 7]).tolist() == [2, 3, 4.5, 5.5, 7]
+
+
+def test_a_bar_that_is_too_short_or_too_long_keeps_the_others_in_place():
+    """A short bar gets a rest at its end, and a beat too many a bar of its own: the next bar starts where a bar starts."""
+    assert _page([0, 1, 2, 3, 0, 1, 2, 0, 1, 2, 3, 3, 0], 4).tolist() == [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 16]

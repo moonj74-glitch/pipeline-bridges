@@ -13,7 +13,7 @@ import numpy as np
 
 RATE, HOP, SIZE = 22050, 220, 1024
 FPS = RATE / HOP
-LOW, HIGH = 62.0, 126.0  # beats in a minute: a song between 126 and 250 is read at half speed
+LOW, HIGH = 54.0, 144.0  # beats in a minute; a faster song is read at half speed
 
 
 def hear(path) -> np.ndarray:
@@ -70,6 +70,7 @@ def follow(every, tempo=None):
         fits[i] = sum(f * np.abs(wave[k][:, :len(m)] @ w) for k, f in ((1, 1), (2, .6)))
         loud[i] = w.sum()
     fits /= np.maximum(loud, np.median(loud))[:, None] + 1e-9  # a quiet end or opening has little to say about the speed
+    fits *= 1 - .3 * np.abs(np.log2(speeds / 92))  # of two speeds that fit, half and double, the more usual one
     far = np.abs(np.log(speeds)[:, None] - np.log(speeds)[None, :])
     cost = np.where(far < .035, far * 3, .1 + far)  # a slow drift is cheap, a jump is not
     best, back = fits[0].copy(), []
@@ -103,8 +104,8 @@ def follow(every, tempo=None):
     return np.array(beats[::-1])
 
 
-def _first(beats, x, low, high, changes, count):
-    """Which beat of the bar each beat is: (number of the first beat that starts a bar, how clear that is from 0 to 1)."""
+def _first(beats, x, low, high, changes, count, bar_one=None):
+    """(the place of every beat in its bar, in how much of the song that is clear, how sure it is, the unclear stretches)."""
     chroma, late = _chroma(x)
     def mean(a, b):
         i = np.arange(max(0, int((a - late) * 10 + 5)), max(0, int((b - late) * 10 + 5)) + 1)
@@ -124,14 +125,61 @@ def _first(beats, x, low, high, changes, count):
             named[i] += 1 if abs(beats[i] - c) < .3 * span[i] else .5 if beats[i] - c < .7 * span[i] else 0
     score = sum(w * (v - v.mean()) / (v.std() + 1e-9) for w, v in ((1, turn), (.6, drum), (-.5, snare), (1, named)))
     score = np.clip(score, -3, 4)
-    whole = np.array([score[k::count].mean() for k in range(count)])
-    top = int(whole.argmax())
+    pos = _through(score, count, None if bar_one is None else int(np.abs(beats - bar_one).argmin()))
+    whole = np.array([score[pos == k].mean() for k in range(count)])
     # It has to hold all through the song, not only in one part of it.
     parts = [p for p in np.array_split(np.arange(n), max(3, min(10, n // (6 * count)))) if len(p) >= 2 * count]
-    won = [int(np.argmax([score[p[p % count == k]].mean() for k in range(count)])) == top for p in parts]
-    others = np.sort(whole)[-2]
-    sure = (whole[top] - others) / (score.std() / np.sqrt(n / count) + 1e-9)
-    return top, float(np.mean(won)), float(sure)
+    def lead(p):  # by how much the first beats stand out here, in the measure of sure
+        m = [score[p][pos[p] == k].mean() if (pos[p] == k).any() else -9 for k in range(count)]
+        return (m[0] - max(m[1:])) / (score.std() / np.sqrt(len(p) / count) + 1e-9)
+    leads = [lead(p) for p in parts]
+    won = [x > 0 for x in leads]
+    weak = [(float(beats[p[0]]), float(beats[p[-1]])) for p, x in zip(parts, leads) if x < .8]
+    sure = (whole[0] - np.sort(whole[1:])[-1]) / (score.std() / np.sqrt(n / count) + 1e-9)
+    return pos, float(np.mean(won)), float(sure), weak
+
+
+SLIP = 14.0
+
+
+def _through(score, count, fixed=None):
+    """The place of every beat in its bar (0 is the first), best for the whole song. A bar may have a beat too many or too
+    few, because songs have such bars and the beat follower can lose a beat; but it costs as much as several clear bars tell."""
+    n = len(score)
+    total, back = np.full((n, count), -1e9), np.zeros((n, count), int)
+    for i in range(n):
+        tell = np.zeros(count)
+        tell[0] = score[i]
+        if i == 0:
+            total[i] = tell
+        else:
+            last = total[i - 1]
+            for k in range(count):
+                steps = [(last[(k - 1) % count], (k - 1) % count)]
+                if k == 0:  # the bar ends one beat early
+                    steps.append((last[count - 2] - SLIP, count - 2))
+                if k == count - 1:  # the last beat is counted twice
+                    steps.append((last[k] - SLIP, k))
+                total[i, k], back[i, k] = max(steps)
+                total[i, k] += tell[k]
+        if i == fixed:
+            total[i, 1:] = -1e9
+    pos = np.zeros(n, int)
+    pos[-1] = total[-1].argmax()
+    for i in range(n - 1, 0, -1):
+        pos[i - 1] = back[i, pos[i]]
+    return pos
+
+
+def _page(pos, count):
+    """Where each beat stands on the page, counted in beats, when every bar has room for count beats: a short bar gets a
+    rest at its end, and a beat too many gets a bar of its own."""
+    at, bar = np.zeros(len(pos)), 0
+    for i in range(len(pos)):
+        if i and (pos[i] == 0 or pos[i] == pos[i - 1]):
+            bar += 1
+        at[i] = bar * count + (0 if i and pos[i] == pos[i - 1] else pos[i])
+    return at
 
 
 def bars(path, changes, count=4, tempo=None, bar_one=None):
@@ -144,22 +192,20 @@ def bars(path, changes, count=4, tempo=None, bar_one=None):
     beats = follow(every, tempo)
     if len(beats) < 6 * count:
         return None, "no beat was found"
-    if bar_one is not None:
-        first = int(np.abs(beats - bar_one).argmin()) % count
-    else:
-        first, won, sure = _first(beats, x, low, high, changes, count)
-        # Chosen on 150 made-up songs of three and a half minutes: 73 right, 77 left out, none wrong.
-        if won < .75 or sure < 4:
-            return None, f"the song does not tell clearly where a bar begins (clear in {won:.0%} of it)"
-    return {"beats": beats, "first": first, "tempo": float(60 / np.median(np.diff(beats)))}, ""
+    pos, won, sure, weak = _first(beats, x, low, high, changes, count, bar_one)
+    # Chosen on made-up songs of three and a half minutes, see the tests.
+    if bar_one is None and (won < .8 or sure < 4):
+        return None, f"the song does not tell clearly where a bar begins (clear in {won:.0%} of it)"
+    odd = [float(beats[i]) for i in range(1, len(pos)) if pos[i] != (pos[i - 1] + 1) % count]
+    return {"beats": beats, "at": _page(pos, count), "odd": odd, "weak": [] if bar_one is not None else weak, "tempo": float(60 / np.median(np.diff(beats)))}, ""
 
 
 def place(grid, t):
-    """A time in the song as a number of beats; 0 is the first beat of the first whole bar."""
-    beats = grid["beats"]
-    n = np.arange(len(beats))
+    """A time in the song as a number of beats on the page; whole bars start at 0, 4, 8 and so on (in four-beat bars)."""
+    beats, at = grid["beats"], grid["at"]
     t = np.asarray(t, float)
-    head, tail = beats[1] - beats[0], beats[-1] - beats[-2]
-    p = np.interp(t, beats, n)
-    p = np.where(t < beats[0], (t - beats[0]) / head, np.where(t > beats[-1], n[-1] + (t - beats[-1]) / tail, p))
-    return p - grid["first"]
+    i = np.clip(np.searchsorted(beats, t, "right") - 1, 0, len(beats) - 2)
+    part = (t - beats[i]) / (beats[i + 1] - beats[i])
+    last = t >= beats[-1]
+    part = np.where(last, (t - beats[-1]) / (beats[-1] - beats[-2]), part)
+    return np.where(last, at[-1], at[i]) + part
