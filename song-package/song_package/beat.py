@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import wave
 
 import numpy as np
 
@@ -125,7 +126,7 @@ def _first(beats, sound, low, high, changes, count, bar_one=None):
             named[i] += 1 if abs(beats[i] - c) < .3 * span[i] else .5 if beats[i] - c < .7 * span[i] else 0
     score = sum(w * (v - v.mean()) / (v.std() + 1e-9) for w, v in ((1, turn), (.6, drum), (-.5, snare), (1, named)))
     score = np.clip(score, -3, 4)
-    pos = _through(score, count, None if bar_one is None else int(np.abs(beats - bar_one).argmin()))
+    pos = _through(score, count, {int(np.abs(beats - t).argmin()) for t in np.atleast_1d([] if bar_one is None else bar_one)})
     whole = np.array([score[pos == k].mean() for k in range(count)])
     # It has to hold all through the song, not only in one part of it.
     parts = [p for p in np.array_split(np.arange(n), max(3, min(10, n // (6 * count)))) if len(p) >= 2 * count]
@@ -142,7 +143,7 @@ def _first(beats, sound, low, high, changes, count, bar_one=None):
 SLIP = 14.0
 
 
-def _through(score, count, fixed=None):
+def _through(score, count, fixed=()):
     """The place of every beat in its bar (0 is the first), best for the whole song. A bar may have a beat too many or too
     few, because songs have such bars and the beat follower can lose a beat; but it costs as much as several clear bars tell."""
     n = len(score)
@@ -162,7 +163,7 @@ def _through(score, count, fixed=None):
                     steps.append((last[k] - SLIP, k))
                 total[i, k], back[i, k] = max(steps)
                 total[i, k] += tell[k]
-        if i == fixed:
+        if i in fixed:
             total[i, 1:] = -1e9
     pos = np.zeros(n, int)
     pos[-1] = total[-1].argmax()
@@ -183,9 +184,16 @@ def _page(pos, count):
 
 
 def bars(path, changes, count=4, tempo=None, bar_one=None):
+    """Like find, but None unless the song tells clearly where a bar begins."""
+    grid, why = find(path, changes, count, tempo, bar_one)
+    return (None if why else grid), why
+
+
+def find(path, changes, count=4, tempo=None, bar_one=None):
     """{"beats": times, "at": their places on the page, "odd" and "weak": where to look, "agree": how many bar
-    lines stay when the named chords are left out, "tempo": in the middle} or (None, why not).
-    bar_one: a time in seconds where the person hears a bar begin. Then nothing has to be guessed."""
+    lines stay when the named chords are left out, "tempo": in the middle} and "". When it is not clear where a bar
+    begins, the best guess and why it is not clear; None when there is no beat at all.
+    bar_one: a time in seconds, or several, where the person hears a bar begin. Then nothing has to be guessed."""
     x = hear(path)
     if len(x) < 15 * RATE or np.abs(x).max(initial=0) < 1e-4:
         return None, "the song is too short or too quiet"
@@ -196,13 +204,12 @@ def bars(path, changes, count=4, tempo=None, bar_one=None):
     sound = _chroma(x)
     pos, won, sure, weak = _first(beats, sound, low, high, changes, count, bar_one)
     # Chosen on made-up songs of three and a half minutes, see the tests.
-    if bar_one is None and (won < .8 or sure < 4):
-        return None, f"the song does not tell clearly where a bar begins (clear in {won:.0%} of it)"
+    why = f"the song does not tell clearly where a bar begins (clear in {won:.0%} of it)" if bar_one is None and (won < .8 or sure < 4) else ""
     # The same again without the named chords. On 240 made-up songs no bar lines were wrong where both agreed, 3 of 97 where not.
     alone = pos if bar_one is not None else _first(beats, sound, low, high, [], count)[0]
     agree = float((alone[pos == 0] == 0).mean())
     odd = [float(beats[i]) for i in range(1, len(pos)) if pos[i] != (pos[i - 1] + 1) % count]
-    return {"beats": beats, "at": _page(pos, count), "odd": odd, "weak": [] if bar_one is not None else weak, "agree": agree, "tempo": float(60 / np.median(np.diff(beats)))}, ""
+    return {"beats": beats, "pos": pos, "at": _page(pos, count), "odd": odd, "weak": [] if bar_one is not None else weak, "agree": agree, "tempo": float(60 / np.median(np.diff(beats)))}, why
 
 
 def place(grid, t):
@@ -214,3 +221,26 @@ def place(grid, t):
     last = t >= beats[-1]
     part = np.where(last, (t - beats[-1]) / (beats[-1] - beats[-2]), part)
     return np.where(last, at[-1], at[i]) + part
+
+
+def count_aloud(path, grid, out):
+    """The song with a click on every beat, a high one where a bar begins, so that an ear can judge the bar lines."""
+    x = hear(path)
+    x = x * (.6 / max(.05, float(np.abs(x).max())))
+    t = np.arange(int(.05 * RATE)) / RATE
+    for b, k in zip(grid["beats"], grid["pos"]):
+        a = int(b * RATE)
+        click = (.38 if k == 0 else .2) * np.sin(2 * np.pi * (1760 if k == 0 else 880) * t) * np.exp(-t / .012)
+        x[a:a + len(t)] += click[:max(0, len(x) - a)]
+    with wave.open(str(out), "wb") as w:
+        w.setparams((1, 2, RATE, 0, "NONE", ""))
+        w.writeframes((x * 32000).astype("<i2").tobytes())
+
+
+def other_ones(grid, count=4):
+    """[(1, seconds), (2, seconds), ...]: what to give as --bar-one when the high click falls where a person counts 1, 2, ..."""
+    beats, pos = grid["beats"], grid["pos"]
+    even = [i for i in range(count, len(pos)) if pos[i] == 0 and (pos[i - count:i] == np.arange(count)).all()
+            and not any(a <= beats[i] <= b for a, b in grid["weak"])]
+    i = even[len(even) // 4] if even else next((i for i in range(count, len(pos)) if pos[i] == 0), None)
+    return [] if i is None else [(k + 1, float(beats[i - k])) for k in range(count)]

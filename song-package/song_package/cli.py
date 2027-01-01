@@ -193,16 +193,22 @@ def build(a, making: Path) -> dict:
     sung = listen(catcher, voice, work / "Vocals", False, a.tempo, a.key) if voice else whole
     key = a.key or whole["key"]["name"] or sung["key"]["name"]
     chords = whole["chords"] or []
-    grid, why = beat.bars(song, [c["start"] for c in chords if c["chord"] != "N"], a.beats, a.tempo, a.bar_one)
+    grid, why = beat.find(song, [c["start"] for c in chords if c["chord"] != "N"], a.beats, a.tempo, a.bar_one)
+    guess, grid = grid, None if why else grid
     tempo = a.tempo or (grid["tempo"] if grid else None)
+    if guess:
+        beat.count_aloud(song, guess, work / COUNTED)
+        made.append("The song with every beat counted, to hear whether the bar lines are right")
     if grid and not a.tempo:
         check.append(f"The tempo, about {round(tempo)}, was measured from the sound. It may be half or double.")
     if grid and a.bar_one is None:
-        check.append("The bar lines were found by the computer. If they are wrong, run it again with --bar-one and the second where a bar begins.")
+        check.append("The bar lines were found by the computer. " + by_ear(guess, a.beats))
     if grid and grid["agree"] < .7:
         check.append("Only the chord changes say where a bar begins here. The drums and the bass alone point to another beat, so listen to the first bars before you trust the bar lines.")
     def clock(t):
         return f"{int(t // 60)}:{int(t % 60):02d}"
+    if grid and a.bar_one is not None:
+        check.append(f'The bar lines start from the seconds you gave. Play "{COUNTED}" in folder 8 to hear whether they hold to the end.')
     if grid and grid["weak"]:
         check.append("The bar lines are least certain from " + ", ".join(f"{clock(x)} to {clock(y)}" for x, y in grid["weak"]) + ".")
     if grid and grid["odd"]:
@@ -269,7 +275,7 @@ def build(a, making: Path) -> dict:
             draw(a, making, info, names, drawn, rows, grid, f"Tempo {round(tempo)}" + (f", key of {key}" if key else ""), made, check)
         else:
             missing.append(f"SHEET MUSIC AND LEAD CHART. They need bar lines, and {why}. Wrong bar lines are worse than none. "
-                           "Listen for the second where a bar begins and run it again with --bar-one.")
+                           + (by_ear(guess, a.beats, True) if guess else "Listen for the second where a bar begins and run it again with --bar-one."))
     skipped = [s.name for s in stems if part_of(s.name) not in SINGLE or s != by_part[part_of(s.name)]]
     if skipped:
         check.append("Not written down note for note, because a part with several notes at once cannot be heard reliably: " + ", ".join(skipped) + ".")
@@ -288,6 +294,16 @@ def build(a, making: Path) -> dict:
     (work / "package.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     making.rename(out)
     return {**{k: v for k, v in result.items() if k != "files"}, "folder": str(out.resolve()), "files": len(files) + 1}
+
+
+COUNTED = "Song with the beat counted.wav"
+
+
+def by_ear(grid, count, unsure=False):
+    """What to do after listening to the counted song. Nobody has to look for a second in the song."""
+    ones = beat.other_ones(grid, count)
+    return f'Play "{COUNTED}" in folder 8. The high click should fall on 1.' + "".join(
+        f" If it falls on {k}, run it again with --bar-one {t:.2f}." for k, t in ones[0 if unsure else 1:]) + " If it moves to another beat later in the song, add a second from there where a bar begins."
 
 
 EVEN = 120  # on the page every beat is equally long, whatever the band did; this is only the number used to count them
@@ -349,7 +365,7 @@ def main(argv=None) -> int:
     m.add_argument("--stems", help="the folder with the stems that came with the song")
     m.add_argument("--date", help='the line under the title, like "Circa 1991"; the year if it is left out')
     m.add_argument("--tempo", type=float, help="beats in a minute, if it is known")
-    m.add_argument("--bar-one", type=float, metavar="SECONDS", help="a second in the song where a bar begins, if you hear it; then the bars are not guessed")
+    m.add_argument("--bar-one", type=float, nargs="+", metavar="SECONDS", help="a second in the song where a bar begins, if you hear it, or several; then the bars are not guessed")
     m.add_argument("--beats", type=int, choices=(2, 3, 4, 6), default=4, help="beats in a bar: 3 for a waltz (default: 4)")
     m.add_argument("--key", help='the key, if it is known, like "G major" or "Em"')
     m.add_argument("--timed", help="a .confidence.json that Lyric Timer already made for this song and these lyrics")

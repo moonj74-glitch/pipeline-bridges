@@ -29,7 +29,7 @@ It ends with 0 when nothing is missing, 1 when something is, 2 when it could not
 | 5 MIDI and guitar tab | the melody; bass and lead guitar if they have a stem; at the times of the recording. DRAFT | Song Catcher |
 | 6 Sheet music | the same parts, PDF and MusicXML. DRAFT | Song Catcher, drawn by Verovio |
 | 7 Lead chart | melody, chords and words. DRAFT | both |
-| 8 Heard by the computer | the raw results, and `package.json` with a fingerprint of every file | |
+| 8 Heard by the computer | the song with the beat counted, the raw results, and `package.json` with a fingerprint of every file | |
 
 The songbook layout: title, "Chords" on the chord sheet, the date, "Written By", verses with an empty line between them, a
 chorus printed once and after that only "(Chorus)" or "(Chorus) x2", "(c) Full Moon Music" and the year at the foot. One
@@ -44,8 +44,9 @@ addition: the AI notice under it.
   note for note. The rhythm is rounded to sixteenth notes. Bars have four beats unless `--beats 3` (a waltz) says otherwise.
 - **Bar lines.** The beat is heard in the whole song and followed through it, also when the band speeds up or slows down. A
   bar begins where the harmony changes and the low drum comes in. When the song does not tell that clearly, the sheet music
-  and the lead chart are left out and named under MISSING; the chord sheet, MIDI and tab do not need bars. Then listen for a
-  second where a bar begins and run it again with `--bar-one 12.4`. One bar may be a beat longer or shorter; the page
+  and the lead chart are left out and named under MISSING; the chord sheet, MIDI and tab do not need bars. Either way
+  folder 8 has the song with every beat counted: the high click should fall on 1. If it falls on 2, 3 or 4, READ ME FIRST
+  says which `--bar-one` to give; several seconds can be given when it moves later in the song. One bar may be a beat longer or shorter; the page
   says where. In 240 made-up band songs that it was not set
   on, the bars were right in 144, right but for a stretch that the page names as uncertain in 4, left out in 89 (60 songs were
   made to be unclear) and wrong in 3. In those 3, and in 94 others, only the chord changes told where a bar begins;

@@ -99,6 +99,19 @@ def test_what_is_missing_is_named(package):
     assert all(hashlib.sha256((package / n).read_bytes()).hexdigest() == h for n, h in told["files"].items())
 
 
+def test_the_counted_song_is_there_to_judge_the_bars(package):
+    page = (package / "READ ME FIRST.txt").read_text(encoding="utf-8-sig")
+    assert (package / "8 Heard by the computer" / cli.COUNTED).stat().st_size > 1e6
+    assert cli.COUNTED in page and "If it falls on 2, run it again with --bar-one" in page and "falls on 4" in page
+
+
+def test_bars_set_by_ear_are_used(song, tmp_path, capsys):
+    bar = 4 * made_up.BEAT
+    assert cli.main(ask(song, tmp_path / "P", "--tempo", "90", "--bar-one", str(2 * bar), str(9 * bar))) == 1
+    said = capsys.readouterr().out
+    assert "start from the seconds you gave" in said and "were found by the computer" not in said and "Lead chart" in said
+
+
 def test_without_stems_and_times_it_says_so_and_invents_nothing(song, tmp_path, monkeypatch, capsys):
     def no(*a):
         raise cli.Problem("Lyric Timer is not here.")

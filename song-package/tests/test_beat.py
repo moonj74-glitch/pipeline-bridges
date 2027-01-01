@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from made_up_band import play
 
-from song_package.beat import _page, bars, place
+from song_package.beat import _page, bars, count_aloud, find, hear, other_ones, place
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs FFmpeg")
 
@@ -84,3 +84,19 @@ def test_it_says_when_only_the_chords_tell_the_bar(tmp_path):
     if both:
         assert both["agree"] == 1
     assert bars(tmp_path / "a.wav", [], 4, None, 10.0)[0]["agree"] == 1
+
+
+@pytest.mark.parametrize("seed, how", [(3, dict(half=1, early=.5, drums=False)), (1, {})])
+def test_an_ear_can_put_the_bars_right(tmp_path, seed, how):
+    """Whatever beat the computer chose: who counts along with the clicks and runs it again gets the right bars."""
+    at, changes, bpm = play(tmp_path / "a.wav", seed, **how)
+    grid, _ = find(tmp_path / "a.wav", changes, 4, round(bpm))
+    count_aloud(tmp_path / "a.wav", grid, tmp_path / "counted.wav")
+    assert abs(len(hear(tmp_path / "counted.wav")) - len(hear(tmp_path / "a.wav"))) < 100
+    ones = other_ones(grid)
+    high = ones[0][1]  # the high click, and the number that a person who hears the true bars counts there
+    step = np.median(np.diff(at)) / 4
+    said = 1 + round((high - at[at <= high + .3 * step][-1]) / step) % 4
+    again, why = bars(tmp_path / "a.wav", changes, 4, round(bpm), dict(ones)[said])
+    d = place(again, at[:-1]) / 4
+    assert not why and (np.abs(d - np.round(d)) * 4 < .3).mean() > .9
