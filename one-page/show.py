@@ -21,10 +21,12 @@ def main(argv):
     folder = Path(argv[1])
     folder.mkdir(parents=True, exist_ok=True)
     numbers, page = folder / "youtube.json", folder / "Songs, videos and sales.html"
-    youtube.main([argv[0], str(numbers), *argv[2:]])  # it says itself when it could not read
+    if youtube.main([argv[0], str(numbers), *argv[2:]]) == 2:  # 1 is no internet: the old numbers still make a page
+        return 2
     done = build.main(["build.py", argv[0], str(page), *([str(numbers)] if numbers.exists() else [])])
-    if done == 0:
-        webbrowser.open(page.resolve().as_uri())
+    if done == 0 and not webbrowser.open(page.resolve().as_uri()):
+        print(f"The page is saved, but no browser opened it. Open it yourself: {page}")
+        return 1
     return done
 
 

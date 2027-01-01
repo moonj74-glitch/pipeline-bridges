@@ -74,6 +74,22 @@ class YouTube(unittest.TestCase):
             self.assertEqual(opened.call_count, 3)
             self.assertTrue(opened.call_args[0][0].startswith("file:"))
 
+    def test_the_button_says_when_it_did_not_work(self):
+        import show
+        from test_build import GOOD
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(youtube.read, "__defaults__", (web(7),)):
+            data, folder = os.path.join(t, "d.json"), os.path.join(t, "My page")
+            page = os.path.join(folder, "Songs, videos and sales.html")
+            with open(data, "w", encoding="utf-8") as f:
+                json.dump(GOOD, f)
+            with mock.patch.object(show.webbrowser, "open", return_value=True) as opened:
+                self.assertEqual(show.main([data, folder, "--channel", "nonsense"]), 2)
+                self.assertFalse(opened.called or os.path.exists(page))
+            with mock.patch.object(show.webbrowser, "open", return_value=False), mock.patch("builtins.print") as said:
+                self.assertEqual(show.main([data, folder, "--channel", CH]), 1)
+            self.assertTrue(os.path.exists(page))
+            self.assertIn("no browser opened it", said.call_args[0][0])
+
     def test_no_internet_leaves_the_old_file(self):
         with tempfile.TemporaryDirectory() as t:
             data, out = os.path.join(t, "d.json"), os.path.join(t, "y.json")
