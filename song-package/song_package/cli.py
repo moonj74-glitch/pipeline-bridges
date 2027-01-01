@@ -23,7 +23,7 @@ NEEDS = {"numpy": "numpy", "reportlab": "reportlab", "docx": "python-docx", "ver
 SOUNDS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aif", ".aiff"}
 NOTICE = "Made with the help of AI."
 # What is in a stem, by its file name. Only a part that plays one note at a time can be written down note for note.
-PARTS = [("instrumental", r"instrumental|karaoke|no[ _-]*voca|without[ _-]*(the[ _-]*)?(voca|voice)|minus[ _-]*one"), ("backing vocals", r"back(ing|up)?[ _-]*(vocal|vox)|harmon(y|ies)|choir"), ("vocals", r"vocal|vox|voice|sing"),
+PARTS = [("instrumental", r"instrumental|karaoke|no[ _-]*voca|without[ _-]*(the[ _-]*)?(voca|voice)|minus[ _-]*one|(voca\w*|voice)[ _-]*(removed|off|out|muted)"), ("backing vocals", r"back(ing|up)?[ _-]*(vocal|vox)|harmon(y|ies)|choir"), ("vocals", r"vocal|vox|voice|sing"),
          ("bass", r"^(?!.*(drum|percussion|kick|snare)).*bass(?!oon)"), ("drums", r"drum|percussion|kick|snare"), ("lead guitar", r"lead[ _-]*guitar|guitar[ _-]*lead|guitar[ _-]*solo|solo[ _-]*((acoustic|electric)[ _-]*)?guitar|^\W*(lead[ _-]*)?solo\W*$")]
 SINGLE = ("vocals", "bass", "lead guitar")
 AND = re.compile(r"\s*(?:[&+,/]|(?<![a-z])(?:and|plus|with|n)(?![a-z]))\s*", re.I)
@@ -66,8 +66,9 @@ def part_of(name: str, title: str = "") -> str:
     name = re.sub(rf"(?<![^\W_]){re.escape(title)}(?![^\W_])", " ", Path(name).stem, flags=re.I) if title else Path(name).stem
     for said in [*re.findall(r"[(\[]([^)\]]*)[)\]]", name)[::-1], name]:
         part = _one_part(said)
-        if part == "instrumental":
-            return part
+        if part == "instrumental":  # unless it says, next to "no vocals" and the like, that there is a voice as well
+            rest = re.sub(PARTS[0][1], " ", said, flags=re.I)
+            return "several with voice" if _one_part(rest) in ("vocals", "backing vocals") else part
         # "Vocals and Bass" is two parts in one file: a copy of it goes along, but nobody can write it down note for note.
         named = [_one_part(piece) or ("other" if OTHERS.search(piece) else "") for piece in AND.split(said)]
         named = {name for name in named if name}
