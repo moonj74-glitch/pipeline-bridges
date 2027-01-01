@@ -28,7 +28,7 @@ from pathlib import Path
 
 from . import paths
 
-CLIPS = {".mp4", ".mov", ".webm"}
+CLIPS = {".mp4", ".mov"}
 RECORD = "CLIP CATCHER - Record.txt"
 MISSED = "the same clip is already there, but this record did not have it"
 SETTLED = 10  # seconds without a change before a download counts as finished
@@ -62,7 +62,7 @@ def settled(path: Path) -> bool:
 
 def extra_block(path: Path) -> tuple[int, bool]:
     """(bytes of origin information, cut short). Kling's download adds "uuid" blocks, which the size on its own page leaves out."""
-    total, at, size, first = 0, 0, path.stat().st_size, None
+    total, at, size, first, film = 0, 0, path.stat().st_size, None, False
     with path.open("rb") as f:
         while at + 8 <= size:
             f.seek(at)
@@ -76,19 +76,20 @@ def extra_block(path: Path) -> tuple[int, bool]:
             if length < 8:  # not a video box
                 break
             total += length if kind == b"uuid" else 0
+            film = film or kind == b"mdat"
             at += length
-    return total if at == size else 0, at != size and first in BOXES
+    return total if at == size else 0, first in BOXES and (at != size or not film)
 
 
 def read_list(path: Path) -> tuple[list, list]:
-    """One clip list -> (rows of (size, target), problems)."""
+    """One clip list -> (rows of (size, target), problems). A line with a fault keeps its size, with None as target."""
     rows, problems, folder = [], [], None
     try:
         text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
         raise ValueError("a letter in it cannot be read; save the list as UTF-8") from None
     for number, line in enumerate(text.splitlines(), 1):
-        to, row = re.match(r"\s*TO:\s*(.*?)\s*$", line), re.match(r"\s*([\d,]+)\s*\|\s*(.+?)\s*$", line)
+        to, row = re.match(r"\s*TO\s*:\s*(.*?)\s*$", line, re.I), re.match(r"\s*([\d,]+)\s*\|\s*(.+?)\s*$", line)
         try:
             if to:
                 folder = None
@@ -100,20 +101,24 @@ def read_list(path: Path) -> tuple[list, list]:
                 folder = found
             elif row:
                 name = row[2]
+                if not int(row[1].replace(",", "")):
+                    raise ValueError("the size is 0")
                 if folder is None:
                     raise ValueError("there is no usable TO: folder above this line")
                 if re.search(r"[\\/]", name) or Path(name).suffix.lower() not in CLIPS:
-                    raise ValueError("the name must be one file name ending in .mp4, .mov or .webm")
+                    raise ValueError("the name must be one file name ending in .mp4 or .mov")
                 rows.append((int(row[1].replace(",", "")), paths.approved_path(folder / name, exists=None)))
         except (ValueError, OSError) as exc:
             problems.append(f"{path.name}, line {number}: {exc}")
+            if row and not to:
+                rows.append((int(row[1].replace(",", "")), None))
     return rows, problems
 
 
-def copy(source: Path, target: Path) -> str:
-    """Copy, read the copy back, and only then give it its name. Returns its SHA-256."""
+def copy(source: Path, target: Path, listed: tuple | None = None) -> str:
+    """Copy, read the copy back, and only then give it its name. listed: (size, time) when it was fitted to its line. Returns its SHA-256."""
     before = source.stat()
-    if not settled(source):
+    if listed not in (None, (before.st_size, before.st_mtime_ns)) or not settled(source):
         raise OSError("the download is still changing")
     part = target.with_name(f"~clip {uuid.uuid4().hex}.tmp")  # short, and Dropbox leaves ~*.tmp alone
     digest = hashlib.sha256()
@@ -140,51 +145,73 @@ def copy(source: Path, target: Path) -> str:
 
 def one_pass(lists: Path, downloads: Path, run: bool, record: str | None = None) -> tuple[list, list, list]:
     """Returns (copied or would copy, needs a look, clips on no list). record: what the record says so far."""
-    rows, problems = {}, []
+    rows, problems, unread = {}, [], False
     for path in sorted(lists.glob("CLIP LIST - *.txt")):
         try:
             found, wrong = read_list(paths.approved_path(path, exists=True))
         except (ValueError, OSError) as exc:
-            found, wrong = [], [f"{path.name}: {exc}"]
+            found, wrong, unread = [], [f"{path.name}: {exc}; nothing is copied until this list can be read"], True
         problems += wrong
         for size, target in found:
             rows.setdefault(target, set()).add(size)
-    clips, broken = [], set()
+    clips, seen, broken, barred = [], {}, set(), set()
     for p in sorted(downloads.iterdir()):
-        if p.suffix.lower() in CLIPS and plain(p) and settled(p):
-            size, (extra, cut) = p.stat().st_size, extra_block(p)
-            clips.append((p, {size, size - extra}))
+        if p.suffix.lower() not in CLIPS or not p.is_file():
+            continue
+        if not plain(p):  # it may not be opened, but it can still be the clip that was meant
+            barred.add(p)
+            clips.append((p, {p.stat().st_size}))
+        elif settled(p):
+            now = p.stat()
+            extra, cut = extra_block(p)
+            clips.append((p, {now.st_size, now.st_size - extra}))
+            seen[p] = (now.st_size, now.st_mtime_ns)
             if cut:
                 broken.add(p)
-    fitting = {target: [p for p, sizes in clips if sizes & wanted and p.suffix.lower() == target.suffix.lower()]
+    fitting = {target: [p for p, sizes in clips if sizes & wanted and (target is None or p.suffix.lower() == target.suffix.lower())]
                for target, wanted in rows.items()}
-    done, said = [], (record or "").casefold()
+    doubtful = set(fitting.pop(None, []))
+    done, left, said = [], {p for p, _ in clips}, (record or "").casefold().splitlines()
     for target, fits in fitting.items():
         place = f"{target.parent.relative_to(videos_root())} | {target.name}"  # two songs may both have a shot.mp4
         if len(rows[target]) > 1:
             problems.append(f"{place}: the lists give it more than one size")
             continue
-        if not fits:
-            continue  # not here yet
+        told = [x for x in said if f" | {place} | from ".casefold() in x or f" | {place}: {MISSED}".casefold() in x]
+        if not fits:  # not here yet, or already copied and cleared away
+            if target.exists() and record is not None and not told:
+                problems.append(f"{place}: {MISSED}; its download is gone, so it was not compared")
+            continue
         if target.exists():
-            if not any(target.stat().st_size == p.stat().st_size and paths.sha256(target) == paths.sha256(p) for p in fits):
+            there = paths.sha256(target)
+            same = {p for p in fits if p not in barred and target.stat().st_size == p.stat().st_size and paths.sha256(p) == there}
+            left -= same
+            if not same:
                 problems.append(f"{place}: this name is already used by another file; nothing was copied")
-            elif record is not None and not any(x.casefold() in said for x in (f"| COPIED | {place} | from ", f"| LOOK | {place}: {MISSED}\n")):
-                problems.append(f"{place}: {MISSED}")
+            elif record is not None and not any(there in x for x in told):
+                problems.append(f"{place}: {MISSED} | SHA-256 {there}")
+            continue
+        left -= set(fits)
+        if unread:
+            continue
+        if doubtful & set(fits):
+            problems.append(f"{place}: a download fits this line and one with a fault in it, so a person must choose")
         elif any(set(fits) & set(other) for name, other in fitting.items() if name != target):
             problems.append(f"{place}: a download fits this line and another one, so a person must choose")
+        elif barred & set(fits):
+            problems.append(f"{place}: a download of this size may not be opened here, so a person must choose")
         elif len(fits) > 1 and len({paths.sha256(p) for p in fits}) > 1:
             problems.append(f"{place}: {len(fits)} different downloads have this size, so a person must choose")
         elif broken & set(fits):
             problems.append(f"{place}: the download is not a whole video; get it again")
         else:
             try:
-                check = copy(fits[0], target) if run else ""
+                check = copy(fits[0], target, seen[fits[0]]) if run else ""
                 done.append(f"{place} | from {fits[0].name}"
                             + (f" | SHA-256 {check}" if run else ""))
             except OSError as exc:
                 problems.append(f"{place}: not copied: {exc}")
-    return done, problems, [p for p, _ in clips if not any(p in fits for fits in fitting.values())]
+    return done, problems, sorted(left)
 
 
 def note(record: Path, done: list, problems: list) -> None:

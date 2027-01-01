@@ -142,7 +142,7 @@ def test_links_to_somewhere_else_are_not_followed(pc, monkeypatch):
         return real(raw, **more)
     monkeypatch.setattr(paths, "approved_path", refuse)
     linked = {"a.mp4"}
-    assert pc.go("--run") == 0 and not list(pc.cut.iterdir())
+    assert pc.go("--run") == 1 and not list(pc.cut.iterdir())
     linked = {"CLIP LIST - one.txt"}
     assert pc.go("--run") == 1 and not list(pc.cut.iterdir())
     linked = {clip_catcher.RECORD}
@@ -173,3 +173,17 @@ def test_an_older_question_about_a_clip_is_not_taken_for_its_copy(pc):
     assert pc.go("--run") == 1 and "a person must choose" in pc.record()
     (pc.cut / "shot.mp4").write_bytes(b"abc")
     assert pc.go("--run") == 1 and clip_catcher.MISSED in pc.record()
+
+
+def test_a_line_with_a_fault_keeps_its_clip_from_another_song(pc):
+    pc.clip("one.mp4", b"abc")
+    pc.order("3 | shot.mp4", "3 | wrong/name.mp4")
+    assert pc.go("--run") == 1 and not list(pc.cut.iterdir()) and "a fault in it" in pc.record()
+
+
+def test_a_copied_clip_stays_quiet_when_its_download_is_cleared_away(pc):
+    download = pc.clip("one.mp4", b"abc")
+    pc.order("3 | shot.mp4")
+    assert pc.go("--run") == 0
+    download.unlink()
+    assert pc.go("--run") == 0 and pc.go() == 0
