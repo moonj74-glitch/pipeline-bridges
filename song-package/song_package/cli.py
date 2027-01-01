@@ -18,7 +18,7 @@ from pathlib import Path
 
 from . import VERSION, beat, words
 
-NEEDS = {"reportlab": "reportlab", "docx": "python-docx", "verovio": "verovio"}  # what Python calls it: what it is called to get it
+NEEDS = {"numpy": "numpy", "reportlab": "reportlab", "docx": "python-docx", "verovio": "verovio"}  # what Python calls it: what it is called to get it
 
 SOUNDS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aif", ".aiff"}
 NOTICE = "Made with the help of AI."
@@ -147,7 +147,7 @@ def make(a) -> dict:
 
 
 def build(a, making: Path) -> dict:
-    from . import score, sheets
+    from . import sheets
     song, lyrics, out = Path(a.song), Path(a.lyrics), Path(a.out)
     for path in (song, lyrics, *([Path(a.timed)] if a.timed else [])):
         if not path.is_file():
@@ -191,18 +191,16 @@ def build(a, making: Path) -> dict:
     work.mkdir()
     whole = listen(catcher, song, work / "Whole song", True, a.tempo, a.key)
     sung = listen(catcher, voice, work / "Vocals", False, a.tempo, a.key) if voice else whole
-    tempo, key = (a.tempo or sung["tempo"]["bpm"] or whole["tempo"]["bpm"]), (a.key or whole["key"]["name"] or sung["key"]["name"])
+    key = a.key or whole["key"]["name"] or sung["key"]["name"]
     chords = whole["chords"] or []
-    bpm, bar, sure = beat.fit(tempo or 100, sung["notes"], [c["start"] for c in chords if c["chord"] != "N"], a.beats, bool(a.tempo))
-    if not sure:
-        check.append("It was not certain where the bars begin, so bar 1 starts at the first note. The bar lines may be wrong.")
-    elif not a.tempo:
-        tempo = bpm
-    if not a.tempo:
-        check.append(f"The tempo {round(tempo, 1) if tempo else 'was not found'} is a guess. It may be half or double. Give it with --tempo if you know it.")
+    grid, why = beat.bars(song, [c["start"] for c in chords if c["chord"] != "N"], a.beats, a.tempo, a.bar_one)
+    tempo = a.tempo or (grid["tempo"] if grid else None)
+    if grid and not a.tempo:
+        check.append(f"The tempo, about {round(tempo)}, was measured from the sound. It may be half or double.")
+    if grid and a.bar_one is None:
+        check.append("The bar lines were found by the computer. If they are wrong, run it again with --bar-one and the second where a bar begins.")
     if not a.key:
         check.append(f"The key {key or 'was not found'} is a guess. Give it with --key.")
-    tempo = tempo or 100
     if not voice:
         check.append("There is no vocal stem, so the melody was picked out of the whole song. Expect more wrong notes.")
 
@@ -243,34 +241,26 @@ def build(a, making: Path) -> dict:
     for name, heard, main in playing:
         if heard["notes"]:
             names.append((name, main))
-            asks.append({"notes": heard["notes"], "title": a.title, "bpm": bpm, "origin": bar if sure else None, "key": key, "beats": a.beats, "chords": [c for c in chords if c["chord"] != "N"]})
+            even = on_beats(grid, heard["notes"], chords)
+            asks.append({"notes": even[0], "chords": even[1], "title": a.title, "bpm": EVEN, "origin": 0 if grid else None, "key": key,
+                         "beats": a.beats, "heard": heard["notes"], "tempo": tempo or 120})
         else:
             missing.append(f"{name.upper()}{' AND LEAD CHART' if main else ''}. No notes were found.")
     if asks:
-        midi, paper, chart = (making / n for n in ("5 MIDI", "6 Sheet music", "7 Lead chart"))
-        midi.mkdir(), paper.mkdir()
-        label = f"Tempo {round(tempo)}" + (f", key of {key}" if key else "")
-        said = [(t, w) for r in rows if r.get("start") is not None and r.get("word_starts")
-                for t, w in zip(_word_times(r), re.findall(r"\S+", r["text"])) if t is not None]
-        for (name, main), got in zip(names, engrave(catcher, asks)):
-            got["xml"] = score.add_beams(got["xml"])
+        midi = making / "5 MIDI and guitar tab"
+        midi.mkdir()
+        shutil.copy2(work / ("Vocals" if voice else "Whole song") / "tab.txt", midi / f"{a.file_title} - Guitar tab of the melody.txt")
+        drawn = engrave(catcher, asks)
+        for (name, _), got in zip(names, drawn):
             (midi / f"{a.file_title} - {name}.mid").write_bytes(base64.b64decode(got["midi"]))
-            xml = got["xml"] if name != "Bass" else score.bass_clef(got["xml"], name)
-            (paper / f"{a.file_title} - {name}.musicxml").write_text(xml, encoding="utf-8")
-            score.write_pdf(paper / f"{a.file_title} - {name}.pdf", xml, info, name, label)
-            if main:
-                chart.mkdir()
-                xml, under = score.add_words(got["xml"], got["origin"], bpm, said)
-                (chart / f"{a.file_title} - Lead chart.musicxml").write_text(xml, encoding="utf-8")
-                score.write_pdf(chart / f"{a.file_title} - Lead chart.pdf", xml, info, "Lead chart", label)
-                shutil.copy2(work / ("Vocals" if voice else "Whole song") / "tab.txt", chart / f"{a.file_title} - Guitar tab of the melody.txt")
-                made.append("Lead chart: melody, chords and words, PDF and MusicXML, with guitar tab (DRAFT)")
-                if said and under < len(said):
-                    check.append(f"{len(said) - under} of {len(said)} sung words have no note under them in the lead chart.")
-                if not said:
-                    check.append("The lead chart has no words under the notes.")
-        made.append("MIDI and note-for-note sheet music: " + ", ".join(n.lower() for n, _ in names) + " (DRAFT)")
-        check.append("Notes were heard by the computer and the rhythm is rounded to sixteenth notes. Listen and correct before anyone plays from them.")
+        parts_heard = ", ".join(n.lower() for n, _ in names)
+        made.append(f"MIDI, at the times of the recording: {parts_heard}; guitar tab of the melody (DRAFT)")
+        check.append("Notes were heard by the computer. Listen and correct before anyone plays from them.")
+        if grid:
+            draw(a, making, info, names, drawn, rows, grid, f"Tempo {round(tempo)}" + (f", key of {key}" if key else ""), made, check)
+        else:
+            missing.append(f"SHEET MUSIC AND LEAD CHART. They need bar lines, and {why}. Wrong bar lines are worse than none. "
+                           "Listen for the second where a bar begins and run it again with --bar-one.")
     skipped = [s.name for s in stems if part_of(s.name) not in SINGLE or s != by_part[part_of(s.name)]]
     if skipped:
         check.append("Not written down note for note, because a part with several notes at once cannot be heard reliably: " + ", ".join(skipped) + ".")
@@ -289,6 +279,44 @@ def build(a, making: Path) -> dict:
     (work / "package.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     making.rename(out)
     return {**{k: v for k, v in result.items() if k != "files"}, "folder": str(out.resolve()), "files": len(files) + 1}
+
+
+EVEN = 120  # on the page every beat is equally long, whatever the band did; this is only the number used to count them
+
+
+def on_beats(grid, notes, chords):
+    """The notes and chords with their places counted in beats, for the page. Without a beat they stay as they are."""
+    if not grid:
+        return notes, []
+    def at(t):
+        return float(beat.place(grid, t)) * 60 / EVEN
+    return [{**n, "start": at(n["start"]), "end": at(n["end"])} for n in notes], [{"chord": c["chord"], "start": at(c["start"])} for c in chords if c["chord"] != "N"]
+
+
+def draw(a, making, info, names, drawn, rows, grid, label, made, check):
+    """The pages with bar lines: sheet music for each part, and the lead chart."""
+    from . import score
+    paper, chart = making / "6 Sheet music", making / "7 Lead chart"
+    paper.mkdir()
+    said = [(float(beat.place(grid, t)) * 60 / EVEN, w) for r in rows if r.get("start") is not None and r.get("word_starts")
+            for t, w in zip(_word_times(r), re.findall(r"\S+", r["text"])) if t is not None]
+    for (name, main), got in zip(names, drawn):
+        plain_page = score.add_beams(got["xml"].replace(f"at {EVEN} BPM", f"at about {round(grid['tempo'])} BPM"))
+        xml = plain_page if name != "Bass" else score.bass_clef(plain_page, name)
+        (paper / f"{a.file_title} - {name}.musicxml").write_text(score.tempo_mark(xml, grid["tempo"]), encoding="utf-8")
+        score.write_pdf(paper / f"{a.file_title} - {name}.pdf", xml, info, name, label)
+        if main:
+            chart.mkdir()
+            xml, under = score.add_words(plain_page, got["origin"], EVEN, said)
+            (chart / f"{a.file_title} - Lead chart.musicxml").write_text(score.tempo_mark(xml, grid["tempo"]), encoding="utf-8")
+            score.write_pdf(chart / f"{a.file_title} - Lead chart.pdf", xml, info, "Lead chart", label)
+            made.append("Lead chart: melody, chords and words, PDF and MusicXML (DRAFT)")
+            if said and under < len(said):
+                check.append(f"{len(said) - under} of {len(said)} sung words have no note under them in the lead chart.")
+            if not said:
+                check.append("The lead chart has no words under the notes.")
+    made.append("Note-for-note sheet music: " + ", ".join(n.lower() for n, _ in names) + ", PDF and MusicXML (DRAFT)")
+    check.append("The rhythm on the pages is rounded to sixteenth notes.")
 
 
 def _word_times(row):
@@ -312,6 +340,7 @@ def main(argv=None) -> int:
     m.add_argument("--stems", help="the folder with the stems that came with the song")
     m.add_argument("--date", help='the line under the title, like "Circa 1991"; the year if it is left out')
     m.add_argument("--tempo", type=float, help="beats in a minute, if it is known")
+    m.add_argument("--bar-one", type=float, metavar="SECONDS", help="a second in the song where a bar begins, if you hear it; then the bars are not guessed")
     m.add_argument("--beats", type=int, choices=(2, 3, 4, 6), default=4, help="beats in a bar: 3 for a waltz (default: 4)")
     m.add_argument("--key", help='the key, if it is known, like "G major" or "Em"')
     m.add_argument("--timed", help="a .confidence.json that Lyric Timer already made for this song and these lyrics")

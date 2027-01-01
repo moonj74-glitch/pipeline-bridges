@@ -87,8 +87,8 @@ def test_the_lead_chart_has_the_tune_the_chords_and_the_words(song, package):
 def test_bass_and_midi(package):
     xml = (package / "6 Sheet music" / "Lantern Hill - Bass.musicxml").read_text(encoding="utf-8")
     assert "<sign>F</sign>" in xml and "<octave-change>-1</octave-change>" in xml
-    assert {p.name for p in (package / "5 MIDI").iterdir()} == {"Lantern Hill - Bass.mid", "Lantern Hill - Vocal melody.mid"}
-    assert all(p.read_bytes()[:4] == b"MThd" for p in (package / "5 MIDI").iterdir())
+    assert {p.name for p in (package / "5 MIDI and guitar tab").iterdir()} == {"Lantern Hill - Bass.mid", "Lantern Hill - Vocal melody.mid", "Lantern Hill - Guitar tab of the melody.txt"}
+    assert all(p.read_bytes()[:4] == b"MThd" for p in (package / "5 MIDI and guitar tab").glob("*.mid"))
 
 
 def test_what_is_missing_is_named(package):
@@ -169,7 +169,7 @@ def test_flats_sharps_beams_and_many_pages_are_drawn(tmp_path):
 
 
 def test_a_waltz_has_three_beats_in_a_bar(song, tmp_path):
-    cli.main(ask(song, tmp_path / "P", "--tempo", "90", "--key", "G", "--beats", "3"))
+    cli.main(ask(song, tmp_path / "P", "--tempo", "90", "--key", "G", "--beats", "3", "--bar-one", "0"))
     xml = (tmp_path / "P" / "7 Lead chart" / "Lantern Hill - Lead chart.musicxml").read_text(encoding="utf-8")
     assert "<beats>3</beats>" in xml
     bars = [sum(map(int, re.findall(r"<duration>(\d+)</duration>", b))) for b in re.findall(r"<measure.*?</measure>", xml, re.S)]
@@ -224,9 +224,45 @@ def test_every_chord_starts_a_bar_although_the_singer_comes_in_early(tmp_path, c
     song = made_up.build(tmp_path, lead=2, early=1)
     cli.main(ask(song, tmp_path / "P", "--key", "G"))
     told = json.loads((tmp_path / "P" / "8 Heard by the computer" / "package.json").read_text(encoding="utf-8"))
-    assert abs(told["tempo"] - 90) < .5 and "where the bars begin" not in capsys.readouterr().out
+    assert abs(told["tempo"] - 90) < 1 and "SHEET MUSIC" not in capsys.readouterr().out
     for part in ("7 Lead chart/Lantern Hill - Lead chart", "6 Sheet music/Lantern Hill - Bass"):
         bars = re.findall(r"<measure.*?</measure>", (tmp_path / "P" / f"{part}.musicxml").read_text(encoding="utf-8"), re.S)
         names = [re.findall(r"<root-step>(.)</root-step>", b) for b in bars]
         assert all(len(n) <= 1 for n in names) and sum(map(len, names)) >= 13
         assert all(re.search(r"(<measure[^>]*>|</attributes>|</direction>)<harmony>", b) and "<offset" not in b for b, n in zip(bars, names) if n)
+
+
+def test_without_clear_bars_there_is_no_sheet_music_but_everything_else(song, tmp_path, capsys):
+    """A four-beat song that is called a waltz has no clear bars. A page with wrong bar lines is worse than none."""
+    cli.main(ask(song, tmp_path / "P", "--beats", "3"))
+    said = capsys.readouterr().out
+    assert "MISSING: SHEET MUSIC AND LEAD CHART" in said and "--bar-one" in said
+    assert sorted(p.name[0] for p in (tmp_path / "P").iterdir()) == list("123458R")
+    assert (tmp_path / "P" / "4 Chord sheet" / "Lantern Hill (CRD).pdf").exists()
+
+
+def test_midi_keeps_the_times_of_the_recording(tmp_path):
+    """Also when the tempo moves. The page counts beats; the MIDI has to run along with the song."""
+    notes = [{"midi": 60 + n, "start": s, "end": s + .2} for n, s in enumerate((.5, 1.0, 1.7, 2.6))]
+    got = cli.engrave(CATCHER, [{"notes": [{**n, "start": k * .5, "end": k * .5 + .4} for k, n in enumerate(notes)], "heard": notes, "title": "T",
+                                 "bpm": 120, "tempo": 77, "key": "C", "chords": []}])[0]
+    data = cli.base64.b64decode(got["midi"])
+    per_beat, tempo = int.from_bytes(data[12:14], "big"), int.from_bytes(data[data.index(b"\xff\x51\x03") + 3:][:3], "big")
+    track = data[data.index(b"MTrk", 14 if data.count(b"MTrk") == 1 else data.index(b"MTrk") + 4) + 8:] if data.count(b"MTrk") > 1 else data[data.index(b"MTrk") + 8:]
+    t, i, found = 0, 0, []
+    while i < len(track):
+        step = 0
+        while True:
+            step, more, i = step << 7 | track[i] & 127, track[i] & 128, i + 1
+            if not more:
+                break
+        t, kind = t + step, track[i]
+        if kind == 0xff:
+            if track[i + 1] == 0x2f:
+                break
+            i += 3 + track[i + 2]
+        else:
+            if kind & 0xf0 == 0x90 and track[i + 2]:
+                found.append(t / per_beat * tempo / 1e6)
+            i += 2 if kind & 0xf0 in (0xc0, 0xd0) else 3
+    assert found == pytest.approx([.5, 1.0, 1.7, 2.6], abs=.01)

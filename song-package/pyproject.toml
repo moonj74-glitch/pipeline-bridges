@@ -12,10 +12,10 @@ requires-python = ">=3.11"
 license = {text = "Private - all rights reserved; not for redistribution."}
 authors = [{name = "Jason"}]
 # reportlab: BSD. python-docx: MIT. verovio: LGPL 3, used as it is. All three allow commercial use.
-dependencies = ["reportlab>=4", "python-docx>=1.1", "verovio>=4"]
+dependencies = ["numpy>=1.26", "reportlab>=4", "python-docx>=1.1", "verovio>=4"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "numpy", "pypdf"]
+dev = ["pytest>=8", "pypdf"]
 
 [tool.setuptools]
 packages = ["song_package"]

@@ -37,6 +37,12 @@ def add_words(xml: str, origin: float, bpm: float, words: list[tuple[float, str]
     return _DOC + ET.tostring(root, encoding="unicode") + "\n", sum(map(len, under.values()))
 
 
+def tempo_mark(xml: str, bpm: float) -> str:
+    """The speed of the recording, for programs that play the page."""
+    xml = re.sub(r"<per-minute>[^<]*</per-minute>", f"<per-minute>{round(bpm)}</per-minute>", xml)
+    return re.sub(r'<sound tempo="[^"]*"', f'<sound tempo="{round(bpm)}"', xml)
+
+
 def bass_clef(xml: str, name: str) -> str:
     """Written as bass players read it: bass clef, one octave above how it sounds."""
     xml = xml.replace("<clef><sign>G</sign><line>2</line></clef>",

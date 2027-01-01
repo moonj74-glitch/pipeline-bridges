@@ -26,9 +26,9 @@ It ends with 0 when nothing is missing, 1 when something is, 2 when it could not
 | 1 Song, 2 Stems | exact copies, checked | |
 | 3 Lyric sheet | PDF and Word | the layout of Jason's songbooks |
 | 4 Chord sheet | the same, with chords over the words. DRAFT | Song Catcher hears the chords, Lyric Timer says when each word is sung |
-| 5 MIDI | the melody; bass and lead guitar if they have a stem. DRAFT | Song Catcher |
+| 5 MIDI and guitar tab | the melody; bass and lead guitar if they have a stem; at the times of the recording. DRAFT | Song Catcher |
 | 6 Sheet music | the same parts, PDF and MusicXML. DRAFT | Song Catcher, drawn by Verovio |
-| 7 Lead chart | melody, chords and words; guitar tab of the melody. DRAFT | both |
+| 7 Lead chart | melody, chords and words. DRAFT | both |
 | 8 Heard by the computer | the raw results, and `package.json` with a fingerprint of every file | |
 
 The songbook layout: title, "Chords" on the chord sheet, the date, "Written By", verses with an empty line between them, a
@@ -42,14 +42,16 @@ addition: the AI notice under it.
 - A line that Lyric Timer is not sure about gets no chords, and the page says how many lines that is.
 - Chords read as plain major and minor. A part that plays several notes at once (keys, strummed guitar) is not written down
   note for note. The rhythm is rounded to sixteenth notes. Bars have four beats unless `--beats 3` (a waltz) says otherwise.
-- The bar lines are placed where most chords change, so a singer who starts early does not shift them. This needs a steady
-  tempo, as AI-made songs have. When the chords do not tell, the page says so and bar 1 starts at the first note. A song that
-  changes its speed comes out with wrong bar lines.
+- **Bar lines.** The beat is heard in the whole song and followed through it, also when the band speeds up or slows down. A
+  bar begins where the harmony changes and the low drum comes in. When the song does not tell that clearly, the sheet music
+  and the lead chart are left out and named under MISSING; the chord sheet, MIDI and tab do not need bars. Then listen for a
+  second where a bar begins and run it again with `--bar-one 12.4`. In 180 made-up band songs the bars were right in 79, left
+  out in 100 and wrong in 1, so look at them before anyone plays. It can also read a song at half or double speed.
 - The PDFs show Western letters only. The Word files show all.
 
 ## Needs
 
-Python 3.11 or newer with `reportlab`, `python-docx` and `verovio` (all free, all allowed for commercial use); Node and FFmpeg;
+Python 3.11 or newer with `numpy`, `reportlab`, `python-docx` and `verovio` (all free, all allowed for commercial use); Node and FFmpeg;
 Song Catcher's source (`--song-catcher`, or the setting `SONG_CATCHER`, or `CodeTests\song-catcher-private`); and Lyric Timer
 from branch `claude/20270101-repeated-words`, the first version that gives a time for each word. If it runs on another
 Python, `LYRIC_TIMER_PYTHON` and `LYRIC_TIMER_PATH` say which one; Jason's Tools sets both.
