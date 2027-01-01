@@ -46,7 +46,9 @@ addition: the AI notice under it.
   bar begins where the harmony changes and the low drum comes in. When the song does not tell that clearly, the sheet music
   and the lead chart are left out and named under MISSING; the chord sheet, MIDI and tab do not need bars. Either way
   folder 8 has the song with every beat counted: the high click should fall on 1. If it falls on 2, 3 or 4, READ ME FIRST
-  says which `--bar-one` to give; several seconds can be given when it moves later in the song. One bar may be a beat longer or shorter; the page
+  says which `--bar-one` to give; several seconds can be given when it moves later in the song. In 24 made-up
+  songs without drums that were made to be unclear, this put the bars right in 18 (13 before); in the other 6 the clicks
+  fell between the beats for a part of the song, and that cannot be set by hand yet. One bar may be a beat longer or shorter; the page
   says where. In 240 made-up band songs that it was not set
   on, the bars were right in 144, right but for a stretch that the page names as uncertain in 4, left out in 89 (60 songs were
   made to be unclear) and wrong in 3. In those 3, and in 94 others, only the chord changes told where a bar begins;
