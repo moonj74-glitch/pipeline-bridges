@@ -46,9 +46,11 @@ addition: the AI notice under it.
   bar begins where the harmony changes and the low drum comes in. When the song does not tell that clearly, the sheet music
   and the lead chart are left out and named under MISSING; the chord sheet, MIDI and tab do not need bars. Then listen for a
   second where a bar begins and run it again with `--bar-one 12.4`. One bar may be a beat longer or shorter; the page
-  says where. In 112 made-up
-  band songs that it was not set on, the bars were right in 71, right but for a stretch that the page names as uncertain in 2,
-  left out in 36 (28 songs were made to be unclear) and wrong in 3. Real songs are harder, so look before anyone plays. About
+  says where. In 240 made-up band songs that it was not set
+  on, the bars were right in 144, right but for a stretch that the page names as uncertain in 4, left out in 89 (60 songs were
+  made to be unclear) and wrong in 3. In those 3, and in 94 others, only the chord changes told where a bar begins;
+  the page says so when that is the case. Of twelve real songs it gave bars for 5, and nobody has checked those by ear yet,
+  so look before anyone plays. About
   one song in six was read at double speed.
 - The PDFs show Western letters only. The Word files show all.
 

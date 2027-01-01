@@ -199,13 +199,15 @@ def build(a, making: Path) -> dict:
         check.append(f"The tempo, about {round(tempo)}, was measured from the sound. It may be half or double.")
     if grid and a.bar_one is None:
         check.append("The bar lines were found by the computer. If they are wrong, run it again with --bar-one and the second where a bar begins.")
+    if grid and grid["agree"] < .7:
+        check.append("Only the chord changes say where a bar begins here. The drums and the bass alone point to another beat, so listen to the first bars before you trust the bar lines.")
     def clock(t):
         return f"{int(t // 60)}:{int(t % 60):02d}"
     if grid and grid["weak"]:
         check.append("The bar lines are least certain from " + ", ".join(f"{clock(x)} to {clock(y)}" for x, y in grid["weak"]) + ".")
     if grid and grid["odd"]:
         told = ", ".join(map(clock, grid["odd"]))
-        check.append(f"A bar is one beat longer or shorter at {told}. Either the song does that, or a beat was lost there. Look at it.")
+        check.append(f"Look at {told}. A bar there came out one beat longer or shorter. The computer may have lost a beat, or the song really does that.")
     if not a.key:
         check.append(f"The key {key or 'was not found'} is a guess. Give it with --key.")
     if not voice:

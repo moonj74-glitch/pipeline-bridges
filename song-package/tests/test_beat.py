@@ -64,3 +64,23 @@ def test_places_before_after_and_between_the_beats():
 def test_a_bar_that_is_too_short_or_too_long_keeps_the_others_in_place():
     """A short bar gets a rest at its end, and a beat too many a bar of its own: the next bar starts where a bar starts."""
     assert _page([0, 1, 2, 3, 0, 1, 2, 0, 1, 2, 3, 3, 0], 4).tolist() == [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 16]
+
+
+def test_it_says_when_only_the_chords_tell_the_bar(tmp_path):
+    """The Claude Code PC seat found a real song whose bar lines all moved to another beat without the named chords."""
+    x = np.zeros(22050 * 60, np.float32)
+    beats = np.arange(1, 59, .5)
+    for i, b in enumerate(beats):  # the same drum on every beat, and one held chord: the sound tells no bar
+        a = int(b * 22050)
+        x[a:a + 2000] += .5 * np.sin(2 * np.pi * 70 * np.arange(2000) / 22050) * np.exp(-np.arange(2000) / 400)
+        x[a:a + 11025] += (.25 if i % 4 == 1 else .15) * np.sin(2 * np.pi * 220 * np.arange(11025) / 22050)
+    with wave.open(str(tmp_path / "a.wav"), "wb") as w:
+        w.setparams((1, 2, 22050, 0, "NONE", ""))
+        w.writeframes((x.clip(-1, 1) * 30000).astype("<i2").tobytes())
+    told, _ = bars(tmp_path / "a.wav", list(beats[::4]), 4, 120)
+    assert told and told["agree"] < .7
+    at, changes, _ = play(tmp_path / "a.wav", 1)
+    both, _ = bars(tmp_path / "a.wav", [], 4)
+    if both:
+        assert both["agree"] == 1
+    assert bars(tmp_path / "a.wav", [], 4, None, 10.0)[0]["agree"] == 1
