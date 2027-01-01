@@ -85,6 +85,23 @@ class Page(unittest.TestCase):
         self.d["next"][0]["date"] = "Jan 5"
         self.refused("not a date")
 
+    def test_youtube_on_the_page(self):
+        link = "https://youtu.be/abcdefghijk"
+        self.d["songs"][0]["places"]["YouTube"]["links"] = {"Open": link}
+        y = {"read": "2030-01-09", "links": {link: {"open": False, "day": "2030-01-09"}}, "videos": [
+            {"id": "a", "title": "New <one>", "published": "2030-01-08", "kind": "short", "days": {"2030-01-08": 3, "2030-01-09": 10}},
+            {"id": "b", "title": "Old one", "published": "2020-01-01", "days": {"2030-01-09": 999}}]}
+        p = build.build(self.d, y, build.dt.date(2030, 1, 9))
+        for words in ("New &lt;one&gt;", "+7 since January 8", "no longer open", "Paper &lt;Boat&gt;: 1", "by hand on January 2, 7 days ago", "Nobody has filled this in yet"):
+            self.assertIn(words, p)
+        self.assertNotIn("Old one", p)
+        self.assertNotIn("still to come", p)
+        self.d["needs"] = ["Say yes or no"]
+        self.assertIn("<li>Say yes or no</li>", build.build(self.d, y, build.dt.date(2030, 1, 9)))
+        y["videos"][0]["days"]["2030-01-09"] = -1
+        with self.assertRaises(build.BadData):
+            build.build(self.d, y, build.dt.date(2030, 1, 9))
+
     def test_bad_file_leaves_the_old_page(self):
         with tempfile.TemporaryDirectory() as t:
             data, page = os.path.join(t, "d.json"), os.path.join(t, "p.html")

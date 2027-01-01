@@ -1,10 +1,11 @@
 """One page for songs, videos, sales, what is next and what came down.
 
-    python build.py DATA.json PAGE.html
+    python build.py DATA.json PAGE.html [YOUTUBE.json]
 
 Reads one plain data file, checks it, writes one page that opens anywhere.
 No internet, no sign-in, no AI. A number nobody has read is left out of the
 data and the page says so; it is never written as 0.
+YOUTUBE.json is made by youtube.py. Without it the page has the hand-filled numbers only.
 """
 import datetime as dt
 import html
@@ -82,7 +83,7 @@ def number(n):
         format(n["value"], ","), e(n["what"]), e(n["source"]), e(n["when"]))
 
 
-def song(s, places):
+def song(s, places, shut=()):
     marks, rows, up, open_ = [], [], 0, []
     for p in places:
         v = s["places"][p]
@@ -91,7 +92,7 @@ def song(s, places):
         if v["state"] == "missing":
             open_.append(p)
         marks.append('<i class="%s"></i>' % cls)
-        what = " ".join(link(u, w) for w, u in v["links"].items()) if v["state"] == "up" else (
+        what = " ".join(link(u, w + (" (no longer opens)" if u in shut else "")) for w, u in v["links"].items()) if v["state"] == "up" else (
             "Not up yet" if v["state"] == "missing" else "Not checked yet")
         rows.append('<div class="place %s"><span>%s</span><span>%s</span></div>' % (cls, e(p), what))
     nums = "".join(number(n) for n in s.get("numbers", [])) or '<p class="quiet">No plays or views read for this one yet.</p>'
@@ -113,9 +114,29 @@ def bars(r):
             % (e(r["name"]), format(r["total"], ","), e(r["when"]), e(r["source"]), "".join(out)))
 
 
-def build(d):
+def tube(y, today):
+    """The list rows of the newest videos, the newest one in words, and the links that no longer open."""
+    def row(v):
+        days = sorted(v["days"].items())
+        gained = ", %+d since %s" % (days[-1][1] - days[-2][1], show_day(day(days[-2][0]))) if len(days) > 1 else ""
+        return '<li><span>%s<i>%sput up %s%s%s</i></span><b>%s</b></li>' % (
+            e(v["title"]), "Short, " if v.get("kind") == "short" else "", e(show_day(day(v["published"]))), e(gained),
+            "" if days[-1][0] == y["read"] else ". Last read " + e(show_day(day(days[-1][0]))), format(days[-1][1], ","))
+    for v in y["videos"]:
+        day(v["published"])
+        if not v["days"]:
+            raise BadData("No reading for " + v["title"])
+        for k, n in v["days"].items():
+            day(k), count(n, v["title"])
+    new = sorted((v for v in y["videos"] if (today - day(v["published"])).days <= 30), key=lambda v: v["published"], reverse=True)
+    shut = {u for u, x in y["links"].items() if x["open"] is False}
+    return "".join(map(row, new)), len(new), shut
+
+
+def build(d, y=None, today=None):
     check(d)
-    today = day(d["as_of"])
+    filled, today = day(d["as_of"]), today or day(d["as_of"])
+    fresh, fresh_n, shut = tube(y, today) if y else ("", 0, set())
     places, songs = d["places"], sorted(d["songs"], key=lambda s: s["name"].lower())
     cover = []
     for p in places:
@@ -129,9 +150,18 @@ def build(d):
     coming.sort(key=lambda x: x["date"])
     sale = max(d["sales"], key=lambda x: x["date"]) if d["sales"] else None
 
-    glance = []
+    broken = ["%s: %d" % (s["name"], n) for s in songs for n in [sum(u in shut for u in s["places"].get("YouTube", {}).get("links", {}).values())] if n]
+    needs = d.get("needs")
+    glance = ['<div class="card first"><h3>What needs you</h3>%s</div>' % (
+        "<ul>%s</ul>" % "".join("<li>%s</li>" % e(x) for x in needs) if needs else '<p class="quiet">%s</p>' % ("Nobody has filled this in yet." if needs is None else "Nothing right now."))]
+    if y:
+        glance.append('<div class="card"><h3>YouTube, read by itself on %s</h3><p class="big">%d <small>or more new in the last 30 days</small></p>%s</div>' % (
+            e(show_day(day(y["read"]))), fresh_n, '<p class="quiet">Links here that no longer open. Claude fixes these, not you: %s.</p>' % e(", ".join(broken)) if broken else ""))
+    if (today - filled).days > 2:
+        glance.append('<div class="card"><p class="quiet">Everything else on this page was filled in by hand on %s, %d days ago.</p></div>' % (
+            e(show_day(filled)), (today - filled).days))
     if coming:
-        glance.append('<div class="card first"><h3>Next up: %s</h3><ul>%s</ul></div>' % (
+        glance.append('<div class="card"><h3>Next up: %s</h3><ul>%s</ul></div>' % (
             e(show_day(day(coming[0]["date"]), True)), "".join("<li>%s</li>" % e(i) for i in coming[0]["items"])))
     glance += [bars(r) for r in d["streams"]]
     if sale:
@@ -156,12 +186,12 @@ def build(d):
     tabs = [("glance", "Now"), ("songs", "Songs"), ("videos", "Videos"), ("sales", "Sales"), ("next", "What's next"), ("down", "Taken down")]
     nav = "".join('<button type="button" data-go="%s">%s</button>' % (i, e(w)) for i, w in tabs)
     put = {
-        "TITLE": e(d["title"]), "MADE": e(d["made"]), "NAV": nav, "GLANCE": "".join(glance), "COVER": "".join(cover),
+        "TITLE": e(d["title"]), "MADE": e("%s (YouTube) and %s (everything else)" % (show_day(day(y["read"])), show_day(filled)) if y else d["made"]), "NAV": nav, "GLANCE": "".join(glance), "COVER": "".join(cover),
         "PLACES_READ": e(d["places_read"]), "KEY": ", ".join(e(p) for p in places),
-        "SONGS": "".join(song(s, places) for s in songs), "OLDER": older, "TOP": top, "SALES": sales,
+        "SONGS": "".join(song(s, places, shut) for s in songs), "OLDER": older, "TOP": top, "SALES": sales,
         "SALES_MISSING": "".join("<li>%s</li>" % e(x) for x in d["sales_missing"]), "NEXT": nxt,
         "WAITING": "".join("<li>%s</li>" % e(x) for x in d["waiting"]), "NEXT_NOTE": e(d.get("next_note", "")),
-        "DOWN": down, "COUNT": str(len(songs)),
+        "DOWN": down, "FRESH": '<h3 class="gap">New on YouTube, last 30 days, with views</h3><ul class="list">%s</ul>' % fresh if fresh else "", "COUNT": str(len(songs)),
     }
     page = PAGE
     for k, v in put.items():
@@ -236,7 +266,7 @@ footer{color:var(--soft);font-size:14px;padding:22px 0 40px}
 <button type="button" data-f="all" aria-pressed="true">All {{COUNT}}</button><button type="button" data-f="gap" aria-pressed="false">Missing somewhere</button><button type="button" data-f="num" aria-pressed="false">Has numbers</button></div>
 <div id="list">{{SONGS}}</div><p class="quiet" id="none" hidden>No song matches.</p>
 <h3 class="gap">Also being counted</h3>{{OLDER}}</section>
-<section id="videos"><h2>Videos</h2>
+<section id="videos"><h2>Videos</h2>{{FRESH}}
 <div class="card"><h3>Your {{COUNT}} finished songs: where the videos are up</h3>{{COVER}}<p class="quiet">{{PLACES_READ}}.</p></div>
 <h3 class="gap">Views read so far</h3><ul class="list">{{TOP}}</ul>
 <p class="quiet">Only the songs in the first tracking week have been read. The rest have views nobody has read yet.</p></section>
@@ -260,12 +290,16 @@ q.addEventListener('input',show);
 
 
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) not in (3, 4):
         print(__doc__)
         return 2
     try:
         with open(argv[1], encoding="utf-8") as f:
-            page = build(json.load(f))
+            d, y = json.load(f), None
+        if len(argv) == 4:
+            with open(argv[3], encoding="utf-8") as f:
+                y = json.load(f)
+        page = build(d, y, dt.date.today())
     except (BadData, KeyError, ValueError, OSError) as x:
         print("The page was not made. " + ("Missing in the data: %s" % x if isinstance(x, KeyError) else str(x)))
         return 1

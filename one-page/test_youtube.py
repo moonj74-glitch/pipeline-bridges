@@ -1,0 +1,66 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.error
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import youtube  # noqa: E402
+
+CH = "UC" + "x" * 22
+DATA = {"songs": [{"name": "Tin Kettle", "places": {"YouTube": {"links": {n: "https://youtu.be/" + n for n in ("good", "gone", "slow")}}}}]}
+
+
+def xml(*videos):
+    return ('<feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">'
+            + "".join('<entry><yt:videoId>%s</yt:videoId><title>%s</title><published>2030-01-01T09:00:00+00:00</published><media:group><media:community>'
+                      '<media:statistics views="%s"/></media:community></media:group></entry>' % v for v in videos) + "</feed>").encode()
+
+
+def web(views, down=()):
+    def get(url):
+        for start, text in (("UULF", xml(("a", "Boat &amp; Oar", views))), ("UUSH", xml(("b", "Short", 1))), ("UULP", xml(("a", "Boat &amp; Oar", views), ("c", "Old", 50)))):
+            if start in url:
+                if start in down:
+                    raise urllib.error.URLError("no")
+                return text
+        if "gone" in url:
+            raise urllib.error.HTTPError(url, 401, "no", None, None)
+        if "slow" in url:
+            raise TimeoutError()
+        return b"{}"
+    return get
+
+
+class YouTube(unittest.TestCase):
+    def test_two_days(self):
+        one = youtube.read(DATA, {}, CH, "2030-01-01", web(5))
+        two = youtube.read(DATA, json.loads(json.dumps(one)), CH, "2030-01-02", web(9, down=("UUSH",)))
+        v = {x["id"]: x for x in two["videos"]}
+        self.assertEqual(v["a"]["days"], {"2030-01-01": 5, "2030-01-02": 9})
+        self.assertEqual((v["a"]["title"], v["a"]["kind"]), ("Boat & Oar", "video"))
+        self.assertEqual(v["b"]["days"], {"2030-01-01": 1})  # not read: the old number keeps its old day
+        self.assertEqual(two["missed"], ["short"])
+        self.assertEqual([two["links"]["https://youtu.be/" + n]["open"] for n in ("good", "gone", "slow")], [True, False, None])
+
+    def test_no_answer_keeps_what_was_known(self):
+        old = {"links": {"https://youtu.be/slow": {"open": True, "day": "2030-01-01"}}}
+        self.assertEqual(youtube.read(DATA, old, CH, "2030-01-02", web(5))["links"]["https://youtu.be/slow"], {"open": True, "day": "2030-01-01"})
+
+    def test_no_internet_leaves_the_old_file(self):
+        with tempfile.TemporaryDirectory() as t:
+            data, out = os.path.join(t, "d.json"), os.path.join(t, "y.json")
+            for name, text in ((data, json.dumps(DATA)), (out, '{"videos": []}')):
+                with open(name, "w", encoding="utf-8") as f:
+                    f.write(text)
+            with mock.patch.object(youtube.read, "__defaults__", (mock.Mock(side_effect=urllib.error.URLError("no")),)):
+                self.assertEqual(youtube.main([data, out, "--channel", CH]), 1)
+            with open(out, encoding="utf-8") as f:
+                self.assertEqual(f.read(), '{"videos": []}')
+            self.assertEqual(youtube.main([data, out, "--channel", "nonsense"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
