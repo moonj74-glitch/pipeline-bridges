@@ -76,17 +76,26 @@ def test_it_never_guesses(pc, capsys):
     assert pc.record().count("a person must choose") == 3
 
 
+def test_one_download_that_fits_two_lines_is_not_used(pc):
+    """Found by GPT: with and without Kling's extra block, one file has two sizes."""
+    ends = box(b"ftyp", b"1" * 24), box(b"mdat", b"2" * 400)
+    clip = pc.clip("a.mp4", ends[0] + box(b"uuid", b"3" * 90) + ends[1])
+    pc.order(f"{len(ends[0] + ends[1])} | S1.mp4", f"{clip.stat().st_size} | S2.mp4")
+    assert pc.go("--run") == 1 and not list(pc.cut.iterdir()) and pc.record().count("a person must choose") == 2
+
+
 def test_the_same_clip_downloaded_twice_is_no_problem(pc):
     pc.clip("a.mp4", b"x" * 500), pc.clip("a (1).mp4", b"x" * 500)
     pc.order("500 | S1.mp4")
     assert pc.go("--run") == 0 and (pc.cut / "S1.mp4").exists()
 
 
-def test_a_taken_name_is_never_overwritten(pc):
-    (pc.cut / "S1.mp4").write_bytes(b"older work")
+@pytest.mark.parametrize("older", [b"older work", b"o" * 500])
+def test_a_taken_name_is_never_overwritten(pc, older):
+    (pc.cut / "S1.mp4").write_bytes(older)
     pc.clip("a.mp4", b"x" * 500)
     pc.order("500 | S1.mp4")
-    assert pc.go("--run") == 1 and (pc.cut / "S1.mp4").read_bytes() == b"older work"
+    assert pc.go("--run") == 1 and (pc.cut / "S1.mp4").read_bytes() == older and "already used" in pc.record()
     with pytest.raises(FileExistsError):  # also when the name is taken during the copy
         clip_catcher.copy(pc.downloads / "a.mp4", pc.cut / "S1.mp4")
     assert [p.name for p in pc.cut.iterdir()] == ["S1.mp4"]
@@ -112,8 +121,31 @@ def test_a_list_cannot_send_a_clip_anywhere_else(pc, row):
     assert pc.go("--run") == 1 and not list(pc.cut.iterdir())
 
 
-def test_only_song_folders_are_allowed(pc, tmp_path):
+@pytest.mark.parametrize("place", ["Downloads", "Dropbox/AAA - Music Videos", "Dropbox/AAA - Music Videos/AI TESTS/07 Master Boxes"])
+def test_only_song_folders_are_allowed(pc, tmp_path, place):
     pc.clip("a.mp4", b"x" * 500)
-    pc.order("500 | S1.mp4", to=tmp_path / "Downloads")
-    assert pc.go("--run") == 1 and not (pc.downloads / "S1.mp4").exists()
+    (tmp_path / place).mkdir(parents=True, exist_ok=True)
+    pc.order("500 | S1.mp4", to=tmp_path / place)
+    assert pc.go("--run") == 1 and not (tmp_path / place / "S1.mp4").exists()
     assert "song's folder" in pc.record() and "no usable TO:" in pc.record()
+
+
+def test_links_to_somewhere_else_are_not_followed(pc, monkeypatch):
+    """Making a link needs a right this account may not have, so the path check itself is asked to refuse."""
+    pc.clip("a.mp4", b"x" * 500)
+    pc.order("500 | S1.mp4")
+    real = paths.approved_path
+
+    def refuse(raw, **more):
+        if os.path.basename(raw) in linked:
+            raise ValueError("Redirected paths are not allowed.")
+        return real(raw, **more)
+    monkeypatch.setattr(paths, "approved_path", refuse)
+    linked = {"a.mp4"}
+    assert pc.go("--run") == 0 and not list(pc.cut.iterdir())
+    linked = {"CLIP LIST - one.txt"}
+    assert pc.go("--run") == 1 and not list(pc.cut.iterdir())
+    linked = {clip_catcher.RECORD}
+    with pytest.raises(SystemExit):
+        pc.go("--run")
+    assert not list(pc.cut.iterdir())
