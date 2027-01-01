@@ -24,7 +24,7 @@ SOUNDS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aif", ".aiff"}
 NOTICE = "Made with the help of AI."
 # What is in a stem, by its file name. Only a part that plays one note at a time can be written down note for note.
 PARTS = [("instrumental", r"instrumental|karaoke|no[ _-]*voca|without[ _-]*(the[ _-]*)?(voca|voice)|minus[ _-]*one"), ("backing vocals", r"back(ing|up)?[ _-]*(vocal|vox)|harmon(y|ies)|choir"), ("vocals", r"vocal|vox|voice|sing"),
-         ("bass", r"^(?!.*(drum|percussion|kick|snare)).*bass(?!oon)"), ("drums", r"drum|percussion|kick|snare"), ("lead guitar", r"lead[ _-]*guitar|guitar[ _-]*lead|guitar[ _-]*solo|^\W*(lead[ _-]*)?solo\W*$")]
+         ("bass", r"^(?!.*(drum|percussion|kick|snare)).*bass(?!oon)"), ("drums", r"drum|percussion|kick|snare"), ("lead guitar", r"lead[ _-]*guitar|guitar[ _-]*lead|guitar[ _-]*solo|solo[ _-]*((acoustic|electric)[ _-]*)?guitar|^\W*(lead[ _-]*)?solo\W*$")]
 SINGLE = ("vocals", "bass", "lead guitar")
 AND = re.compile(r"\s*(?:[&+,/]|(?<![a-z])(?:and|plus|with|n)(?![a-z]))\s*", re.I)
 OTHERS = re.compile(r"guitar|lead|rhythm|keys|keyboard|piano|organ|synth|strings|horn|brass|sax|flute|fiddle|violin|cello|banjo|mandolin|harmonica|ukulele|pad|bells", re.I)
@@ -63,7 +63,7 @@ def _copy(source: Path, folder: Path) -> Path:
 
 def part_of(name: str, title: str = "") -> str:
     """The title is left out first: "The Singer (Bass)" is a bass, and the words in brackets count before the others."""
-    name = re.sub(rf"(?<!\w){re.escape(title)}(?!\w)", " ", Path(name).stem, flags=re.I) if title else Path(name).stem
+    name = re.sub(rf"(?<![^\W_]){re.escape(title)}(?![^\W_])", " ", Path(name).stem, flags=re.I) if title else Path(name).stem
     for said in [*re.findall(r"[(\[]([^)\]]*)[)\]]", name)[::-1], name]:
         part = _one_part(said)
         if part == "instrumental":
@@ -143,7 +143,10 @@ def with_chords(parts: list, rows: list, chords: list) -> tuple[list, int]:
             if chords and sung:
                 row = max(sung, key=lambda r: (not r.get("flagged"), sum(t is not None for t in r.get("word_starts") or [])))
                 after = next((t for t in timed if t > row["start"]), None)
-                until = min((row.get("end") or row["start"]) + 2, after - 0.5 if after is not None else float("inf"))  # or it belongs to the next line
+                until = (row.get("end") or row["start"]) + 2
+                if after is not None:  # from here on it belongs to the next line, which may follow at once
+                    last = max((t for t in row.get("word_starts") or [] if t is not None and t < after), default=row["start"])
+                    until = min(until, max(after - 0.5, (last + after) / 2))
                 over = words.chords_over(text, row, chords, until)
             bare += not over
             if over and row.get("flagged"):

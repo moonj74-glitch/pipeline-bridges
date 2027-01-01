@@ -43,12 +43,12 @@ def _wrapped(body, size):
         while row[0] in ("text", "chords") and _reach(row, size) > WIDE - 2 * SIDE:
             text = row[1]
             cuts = [i for i, c in enumerate(text) if c == " " and 0 < i < len(text) - 1]
-            parts = {i: (row[0], text[:i], *([[(at, n) for at, n in row[2] if at <= i]] if row[0] == "chords" else [])) for i in cuts}
+            parts = {i: (row[0], text[:i], *([[(at, n) for at, n in row[2] or [] if at <= i]] if row[0] == "chords" else [])) for i in cuts}
             cut = max((i for i in cuts if _reach(parts[i], size) <= WIDE - 2 * SIDE), default=None)
             if cut is None:
                 break
             yield parts[cut]
-            row = (row[0], text[cut + 1:], *([[(at - cut - 1, n) for at, n in row[2] if at > cut]] if row[0] == "chords" else []))
+            row = (row[0], text[cut + 1:], *([[(at - cut - 1, n) for at, n in row[2] or [] if at > cut]] if row[0] == "chords" else []))
         yield row
 
 

@@ -15,20 +15,24 @@ def _tree(xml: str):
     return ET.fromstring(xml.split("?>", 1)[1].split("dtd\">", 1)[1] if "<!DOCTYPE" in xml else xml)
 
 
-def _quarter(root) -> int:
-    """How many counts of this page make a quarter note. Song Catcher always uses 4."""
-    return int(root.findtext(".//divisions") or 4)
+def _bars(root):
+    """Every bar with how many counts make a quarter note in it. Song Catcher always uses 4; other pages may change it."""
+    for part in root.iter("part"):
+        quarter = 4
+        for bar in part.iter("measure"):
+            quarter = int(bar.findtext("attributes/divisions") or quarter)
+            yield bar, quarter
 
 
 def add_words(xml: str, origin: float, bpm: float, words: list[tuple[float, str]], near: float = 0.4):
     """Each sung word goes under the note that starts closest to it. Returns (sheet music, how many words found a note)."""
     root = _tree(xml)
-    step = 60 / bpm / _quarter(root)
-    spots, t = [], 0
-    for note in root.iter("note"):
-        if note.find("pitch") is not None and not any(x.get("type") == "stop" for x in note.findall("tie")):
-            spots.append((origin + t * step, note))
-        t += int(note.findtext("duration"))
+    spots, t = [], 0.0  # t: in quarter notes
+    for bar, quarter in _bars(root):
+        for note in bar.iter("note"):
+            if note.find("pitch") is not None and not any(x.get("type") == "stop" for x in note.findall("tie")):
+                spots.append((origin + t * 60 / bpm, note))
+            t += int(note.findtext("duration")) / quarter
     under = {}
     for start, word in words:
         if not spots:
@@ -67,8 +71,7 @@ SIGNS = {"\uea64": "b", "\uea66": "#", "\u266d": "b", "\u266f": "#"}  # a flat a
 def add_beams(xml: str) -> str:
     """Joins the short notes inside one beat, as printed music does. Song Catcher leaves each with its own flag."""
     root = _tree(xml)
-    quarter = _quarter(root)
-    for bar in root.iter("measure"):
+    for bar, quarter in _bars(root):
         t, group, beat = 0, [], None
 
         def close():

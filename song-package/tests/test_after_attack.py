@@ -49,3 +49,15 @@ def test_chords_go_with_their_words_to_the_next_line():
 def test_two_parts_in_one_file(name, part):
     """Found by GPT, January 1, 2027: "Vocals and Bass.wav" was taken for the voice alone."""
     assert part_of(name, "Fog") == part
+
+
+def test_repeat_words_are_not_taken_from_the_song():
+    assert sheet(["Hold on", "(break again)"])[0]["lines"][1][1] == "(break again)"
+    assert sheet(["Mist", "", "(Guitar Solo x2)"])[1]["mark"] == "(Guitar Solo) x2"
+    assert sheet(["[Chorus]", "Mist", "(Chorus 2)"])[1]["mark"] == "(Chorus)"
+    assert sheet(["[Chorus]", "Mist", "(Chorus twice)"])[1]["mark"] == "(Chorus) x2"
+
+
+def test_the_same_words_as_verse_then_without_a_name():
+    parts = sheet(["[Verse 1]", "Tin rain", "", "Tin rain"])
+    assert [p["lines"][0][1] for p in parts] == ["Tin rain", "Tin rain"] and not parts[1]["mark"]

@@ -7,6 +7,8 @@ import unicodedata
 # [Verse 1]  (Chorus)  [Guitar Solo]  Chorus:  (Chorus) x2
 KINDS = "verse|pre-?chorus|chorus|refrain|hook|bridge|break|interlude|instrumental|intro|outro|solo|tag|end"
 _HEAD = re.compile(rf"\s*[\[(]\s*([^\])]*\b(?:{KINDS})\b[^\])]*)[\])]\s*(?:x\s*(\d+))?\s*|\s*((?:{KINDS})(?:\s+\d+)?)\s*:\s*", re.I)
+TIMES = r"x\s*\d+|\d+\s*(?:x|times)"
+AGAIN = r"repeat(?:s|ed)?|again|twice"  # only after the name of a part that nobody sings: "(break again)" may be a line
 REPEATS = {"Chorus", "Refrain", "Hook"}  # other names for one thing
 _SUNG = re.compile(r"\b(i|i'm|you|we|he|she|it|they|me|my|your|our|his|her|their|the|a|an|this|that|no|never|don't|to|of|in|on)\b", re.I)
 
@@ -15,8 +17,10 @@ def _heading(raw: str):
     """Is this line the name of a part? In round brackets it may be something that is sung, like "(we never end)"."""
     head = _HEAD.fullmatch(raw)
     if head and head.group(1) and raw.strip().startswith("("):
-        before, after = re.split(KINDS, head.group(1), maxsplit=1, flags=re.I)
-        if _SUNG.search(before.replace("’", "'")) or len(before.split()) > 3 or not re.fullmatch(r"\s*(\d+|x\s*\d+|[A-Z])?\s*([-:,.].*)?", after):
+        name = re.search(KINDS, head.group(1), re.I)
+        before, after = head.group(1)[:name.start()], head.group(1)[name.end():]
+        often = f"{TIMES}|{AGAIN}" if re.fullmatch("verse|pre-?chorus|chorus|refrain|bridge", name.group(), re.I) else TIMES
+        if _SUNG.search(before.replace("’", "'")) or len(before.split()) > 3 or not re.fullmatch(rf"\s*(\d+|{often}|[A-Z])?\s*([-:,.].*)?", after, re.I):
             return None
     return head
 
@@ -35,8 +39,15 @@ def _kind(raw: str) -> str:
     if name.startswith("pre"):
         return "Pre-Chorus"
     if name in ("solo", "break"):
-        return " ".join(w.capitalize() for w in re.sub(r"[^A-Za-z ]", " ", raw).split())
+        return " ".join(w.capitalize() for w in re.sub(r"[^A-Za-z ]", " ", re.sub(rf"\b(?:{TIMES})\b", " ", raw, flags=re.I)).split())
     return name.capitalize()
+
+
+def _times(head) -> int:
+    """How often: "(Chorus) x2", "(Chorus x2)", "(Chorus twice)". "Chorus 2" is the second one, not two of them."""
+    said = head.group(1) or ""
+    inside = re.search(r"\bx\s*(\d+)|\b(\d+)\s*(?:x|times)\b", said, re.I)
+    return int(head.group(2) or (inside and (inside.group(1) or inside.group(2))) or (2 if re.search(r"\btwice\b", said, re.I) else 1))
 
 
 def blocks(lines: list[str]) -> list[dict]:
@@ -45,7 +56,7 @@ def blocks(lines: list[str]) -> list[dict]:
     for n, raw in enumerate(lines):
         text, head = raw.strip(), _heading(raw)
         if head:
-            open_ = {"kind": _kind(head.group(1) or head.group(3)), "times": int(head.group(2) or 1), "lines": [], "named": True}
+            open_ = {"kind": _kind(head.group(1) or head.group(3)), "times": _times(head), "lines": [], "named": True}
             found.append(open_)
         elif not text:
             if open_ and open_["lines"]:
@@ -66,24 +77,31 @@ def _same(block):
 def sheet(lines: list[str]) -> list[dict]:
     """What to print: {"mark": "(Chorus) x2"} or {"lines": [[places in the file where this line is sung], text], "mark": ...}."""
     parts = blocks(lines)
+    def verse(b):  # called a verse in the file: it is printed every time, even with the words of the chorus
+        return b["named"] and not b["kind"]
     counts = {}
     for b in parts:
-        if b["lines"]:
+        if b["lines"] and not verse(b):
             counts[_same(b)] = counts.get(_same(b), 0) + 1
     out, seen = [], {}
+    def before(b):
+        """The part that was printed with these words and this name. An outro with the words of the chorus is still the outro."""
+        for part in [] if verse(b) else seen.get(_same(b), []):
+            if not b["kind"] or not part["kind"] or b["kind"] == part["kind"] or {b["kind"], part["kind"]} <= REPEATS:
+                return part
     for b in parts:
-        key = _same(b)
-        kind = b["kind"] or ("Chorus" if b["lines"] and counts[key] > 1 else "")
-        other = key in seen and b["kind"] and seen[key]["kind"] and b["kind"] != seen[key]["kind"] and not {b["kind"], seen[key]["kind"]} <= REPEATS
-        if b["lines"] and (key not in seen or other):  # an outro with the words of the chorus is still the outro
+        kind = b["kind"] or ("Chorus" if b["lines"] and not verse(b) and counts[_same(b)] > 1 else "")
+        first = before(b)
+        if b["lines"] and not first:
             part = {"mark": f"({kind})" if kind else "", "kind": kind, "times": b["times"],
                     "lines": [[[n], text] for n, text in b["lines"]], "named": b["named"]}
-            seen.setdefault(key, part)
+            if not verse(b):
+                seen.setdefault(_same(b), []).append(part)
             out.append(part)
             continue
         if b["lines"]:  # sung again: print only its name, and remember where
-            kind = seen[key]["kind"] or kind
-            for (places, _), (n, _) in zip(seen[key]["lines"], b["lines"]):
+            kind = first["kind"] or kind
+            for (places, _), (n, _) in zip(first["lines"], b["lines"]):
                 places.append(n)
         last = out[-1] if out else None
         if last and not last["lines"] and last["kind"] == kind:
