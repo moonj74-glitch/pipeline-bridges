@@ -64,7 +64,7 @@ def rows(song: dict, parts: list, chords: bool) -> list:
             out.append(("text", part["mark"]))
             if part["lines"] and chords:
                 out.append(("gap",))
-        for _, text, over in part["lines"]:
+        for _, text, over in part["lines"] if chords or not part.get("lifted") else []:
             out.append(("chords", text, over) if chords else ("text", text))
     return out
 

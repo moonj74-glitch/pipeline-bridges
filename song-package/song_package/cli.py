@@ -23,7 +23,7 @@ NEEDS = {"numpy": "numpy", "reportlab": "reportlab", "docx": "python-docx", "ver
 SOUNDS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aif", ".aiff"}
 NOTICE = "Made with the help of AI."
 # What is in a stem, by its file name. Only a part that plays one note at a time can be written down note for note.
-PARTS = [("instrumental", r"instrumental|karaoke|no[ _-]*voca|without[ _-]*(the[ _-]*)?(voca|voice)|minus[ _-]*one|(voca\w*|voice)[ _-]*(removed|off|out|muted)"), ("backing vocals", r"back(ing|up)?[ _-]*(vocal|vox)|harmon(y|ies)|choir"), ("vocals", r"vocal|vox|voice|sing"),
+PARTS = [("instrumental", r"instrumental|karaoke|no[ _-]*voca|without[ _-]*(the[ _-]*)?(voca|voice)|minus[ _-]*one|(voca\w*|voice)[ _-]*(removed|off|out|muted)"), ("backing vocals", r"back(ing|up)?[ _-]*(vocal|vox)|choir|^(?!.*(guitar|fiddle|violin|cello|strings|horn|brass|sax|flute|synth|keys|piano|organ|banjo|mandolin)).*harmon(y|ies)"), ("vocals", r"vocal|vox|voice|sing"),
          ("bass", r"^(?!.*(drum|percussion|kick|snare)).*bass(?!oon)"), ("drums", r"drum|percussion|kick|snare"), ("lead guitar", r"lead[ _-]*guitar|guitar[ _-]*lead|guitar[ _-]*solo|solo[ _-]*((acoustic|electric)[ _-]*)?guitar|^\W*(lead[ _-]*)?solo\W*$")]
 SINGLE = ("vocals", "bass", "lead guitar")
 AND = re.compile(r"\s*(?:[&+,/]|(?<![a-z])(?:and|plus|with|n)(?![a-z]))\s*", re.I)
@@ -136,25 +136,65 @@ def with_chords(parts: list, rows: list, chords: list) -> tuple[list, int]:
     """Each printed line with its chords. A line that is sung several times takes them from the singing heard best."""
     timed = sorted(r["start"] for r in rows if r.get("start") is not None)
     out, bare = [], 0
+
+    def one(places, text):
+        """(the chords over this line, the singing they were taken from)"""
+        sung = [rows[n] for n in places if n < len(rows) and rows[n].get("start") is not None]
+        if not chords or not sung:
+            return None, {}
+        row = max(sung, key=lambda r: (not r.get("flagged"), sum(t is not None for t in r.get("word_starts") or [])))
+        after = next((t for t in timed if t > row["start"]), None)
+        until = (row.get("end") or row["start"]) + 2
+        if after is not None:  # from here on it belongs to the next line, which may follow at once
+            last = max((t for t in row.get("word_starts") or [] if t is not None and t < after), default=row["start"])
+            until = min(until, max(after - 0.5, (last + after) / 2))
+        return words.chords_over(text, row, chords, until), row
+
+    higher = [(singing, lines) for part in parts for singing in part.get("again", []) if (lines := _raised(singing, one))]
     for part in parts:
         lines, unsure = [], []
+        keys = any(singing["first"] is part for singing, _ in higher)
         for places, text in part["lines"]:
-            sung = [rows[n] for n in places if n < len(rows) and rows[n].get("start") is not None]
-            over = None
-            if chords and sung:
-                row = max(sung, key=lambda r: (not r.get("flagged"), sum(t is not None for t in r.get("word_starts") or [])))
-                after = next((t for t in timed if t > row["start"]), None)
-                until = (row.get("end") or row["start"]) + 2
-                if after is not None:  # from here on it belongs to the next line, which may follow at once
-                    last = max((t for t in row.get("word_starts") or [] if t is not None and t < after), default=row["start"])
-                    until = min(until, max(after - 0.5, (last + after) / 2))
-                over = words.chords_over(text, row, chords, until)
+            over, row = one(places[:1] if keys else places, text)
             bare += not over
             if over and row.get("flagged"):
                 unsure.append(text)
             lines.append([places, text, over])
-        out.append({**part, "lines": lines, "unsure": unsure})
+        new = {**part, "lines": lines, "unsure": unsure}
+        out += _apart(new, higher) if part.get("again") else [new]
     return out, bare
+
+
+NOTES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def _raised(singing: dict, one) -> list:
+    """The lines of this singing with their own chords, when every chord lies the same number of half steps above the first
+    time. Anything less regular is a computer that heard two choruses differently, and the first one is printed."""
+    def read(lines):
+        found = [re.fullmatch(r"([A-G])([#b♯♭]?)(.*)", name) for *_, over in lines for _, name in over or []]
+        return [((NOTES[m[1]] + {"#": 1, "♯": 1, "b": -1, "♭": -1}.get(m[2], 0)) % 12, m[3]) for m in found] if all(found) else []
+    if not singing["first"]:
+        return []
+    then = [[places, text, one(places[:1], text)[0]] for places, text in singing["first"]["lines"]]
+    now = [[[n], text, one([n], text)[0]] for n, (_, text) in zip(singing["places"], singing["first"]["lines"])]
+    a, b = read(then), read(now)
+    steps = {(y[0] - x[0]) % 12 for x, y in zip(a, b)}
+    sure = a and len(a) == len(b) and [x[1] for x in a] == [y[1] for y in b] and all(over for *_, over in then + now)
+    return now if sure and len(steps) == 1 and steps != {0} else []
+
+
+def _apart(part: dict, higher: list) -> list:
+    """A chorus is printed once. Sung again in another key it is printed again on the chord sheet, with the new chords."""
+    out = []
+    for singing in part["again"]:
+        lines = next((found for one, found in higher if one is singing), [])
+        if lines or not out or out[-1]["lines"]:
+            out.append({**part, "times": 0, "lines": lines, "lifted": bool(lines)})
+        out[-1]["times"] += singing["times"]
+    for p in out:
+        p["mark"] = f"({p['kind']})" + (f" x{p['times']}" if p["times"] > 1 else "")
+    return out
 
 
 def ready():
@@ -201,9 +241,9 @@ def build(a, making: Path) -> dict:
             raise Problem(f"No folder here: {a.stems}")
         stems = sorted(p for p in Path(a.stems).iterdir() if p.suffix.lower() in SOUNDS and p.resolve() != song.resolve())
     lines = read_text(lyrics)
-    parts = words.sheet(lines)
+    parts, heading = words.sheet(lines), None
     if parts and not parts[0]["mark"] and not parts[0].get("named") and [words.plain(t) for _, t in parts[0]["lines"]] == [words.plain(a.title)]:
-        parts = parts[1:]  # the title at the top of the lyrics is printed once
+        heading, parts = parts[0], parts[1:]  # the title at the top of the lyrics is printed once
     if not any(p["lines"] for p in parts):
         raise Problem(f"No lyrics were found in {lyrics.name}.")
     info = {"title": a.title, "by": a.by, "date": a.date or str(a.year), "foot": f"\u00a9 {a.owner} {a.year}", "notice": a.ai_notice}
@@ -290,7 +330,15 @@ def build(a, making: Path) -> dict:
             raise Problem("The timed lyrics belong to another lyric file.")
     except Problem as problem:
         check.append(f"The words have no times, so no chord could be placed. {problem}")
+    if heading:
+        sung_first = rows[heading["lines"][0][0][0]] if rows else {}
+        if sung_first.get("start") is not None and not sung_first.get("flagged"):
+            parts = [heading, *parts]  # it was heard, so it is not only the title
+        else:
+            check.append(f'The first line of the lyrics, "{heading["lines"][0][1]}", was taken for the title and is not printed as a lyric. If it is sung, write [Verse 1] above it and run this again.')
     parts, bare = with_chords(parts, rows, chords)
+    if any(p.get("lifted") for p in parts):
+        check.append("A part is sung again in another key. The chord sheet prints it again with the new chords.")
 
     def sheet_pair(number, name, tag, chorded):
         folder = making / f"{number} {name}"
@@ -342,6 +390,8 @@ def build(a, making: Path) -> dict:
         else:
             missing.append(f"SHEET MUSIC AND LEAD CHART. They need bar lines, and {why}. Wrong bar lines are worse than none. "
                            + (by_ear(guess, a.beats, True) if guess else "Listen for the second where a bar begins and run it again with --bar-one."))
+    else:
+        missing.append("MIDI AND GUITAR TAB. There are no notes to make them from.")
     skipped = [s.name for s in stems if kind(s) != "instrumental" and kind(s) not in SINGLE or s != by_part[kind(s)]]
     skipped = [name for name in skipped if name not in both]
     if skipped:
@@ -396,6 +446,8 @@ def draw(a, making, info, names, drawn, rows, grid, label, made, check):
     sung = sum(len([w for w in r["text"].split() if words.plain(w)]) for r in rows if r.get("start") is not None and r.get("word_starts"))
     late = [r["text"] for r in rows if words.plain(r.get("text") or "") and not words._heading(r["text"]) and not (r.get("start") is not None and r.get("word_starts"))]
     for (name, main), got in zip(names, drawn):
+        if not main and name != "Bass":
+            got = {**got, "xml": got["xml"].replace("<part-name>Melody</part-name>", f"<part-name>{name}</part-name>")}
         plain_page = score.add_beams(got["xml"].replace(f"at {EVEN} BPM", f"at about {round(grid['tempo'])} BPM"))
         xml = plain_page if name != "Bass" else score.bass_clef(plain_page, name)
         (paper / f"{a.file_title} - {name}.musicxml").write_text(score.tempo_mark(xml, grid["tempo"]), encoding="utf-8")
@@ -405,7 +457,8 @@ def draw(a, making, info, names, drawn, rows, grid, label, made, check):
             xml, under = score.add_words(plain_page, got["origin"], EVEN, said)
             (chart / f"{a.file_title} - Lead chart.musicxml").write_text(score.tempo_mark(xml, grid["tempo"]), encoding="utf-8")
             score.write_pdf(chart / f"{a.file_title} - Lead chart.pdf", xml, info, "Lead chart", label)
-            made.append("Lead chart: melody, chords and words, PDF and MusicXML (DRAFT)")
+            there = ["melody", *(["chords"] if "<harmony" in xml else []), *(["words"] if under else [])]
+            made.append(f"Lead chart with {' and '.join([', '.join(there[:-1]), there[-1]] if there[1:] else there)}, PDF and MusicXML (DRAFT)")
             if said and under < sung:
                 check.append(f"{sung - under} of {sung} sung words have no note above them in the lead chart.")
             if said and late:

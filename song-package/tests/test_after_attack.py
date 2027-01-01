@@ -61,3 +61,25 @@ def test_repeat_words_are_not_taken_from_the_song():
 def test_the_same_words_as_verse_then_without_a_name():
     parts = sheet(["[Verse 1]", "Tin rain", "", "Tin rain"])
     assert [p["lines"][0][1] for p in parts] == ["Tin rain", "Tin rain"] and not parts[1]["mark"]
+
+
+def test_a_chorus_heard_differently_is_still_printed_once():
+    from song_package import cli
+    lines = ["[Chorus]", "Copper sky", "[Chorus]", "Copper sky"]
+    rows = [{}, {"start": 0, "end": 2, "word_starts": [0, 1]}, {}, {"start": 8, "end": 10, "word_starts": [8, 9]}]
+    for later in (["G", "C"], ["A", "C"], ["G", "D"]):  # the same, or one chord heard as another: no new key
+        changes = [{"start": t, "chord": c} for t, c in zip((0, 1, 8, 9), ["G", "C", *later])]
+        parts, _ = cli.with_chords(sheet(lines), rows, changes)
+        assert [p["mark"] for p in parts] == ["(Chorus)", "(Chorus)"] and not parts[1]["lines"], later
+
+
+def test_two_plain_choruses_then_one_in_a_new_key():
+    from song_package import cli
+    lines = ["[Chorus]", "Copper sky", "[Chorus]", "Copper sky", "[Chorus]", "Copper sky", "[Chorus]", "Copper sky"]
+    rows, changes = [], []
+    for n, names in enumerate((["G", "C"], ["G", "C"], ["G", "C"], ["A", "D"])):
+        rows += [{}, {"start": 8 * n, "end": 8 * n + 2, "word_starts": [8 * n, 8 * n + 1]}]
+        changes += [{"start": 8 * n + k, "chord": c} for k, c in enumerate(names)]
+    parts, _ = cli.with_chords(sheet(lines), rows, changes)
+    assert [(p["mark"], bool(p["lines"])) for p in parts] == [("(Chorus)", True), ("(Chorus) x2", False), ("(Chorus)", True)]
+    assert [c for *_, over in parts[2]["lines"] for _, c in over] == ["A", "D"]

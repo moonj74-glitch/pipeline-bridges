@@ -5,7 +5,7 @@ import re
 import unicodedata
 
 # [Verse 1]  (Chorus)  [Guitar Solo]  Chorus:  (Chorus) x2
-KINDS = "verse|pre-?chorus|chorus|refrain|hook|bridge|break|interlude|instrumental|intro|outro|solo|tag|end"
+KINDS = "verse|pre[- ]?chorus|chorus|refrain|hook|bridge|break|interlude|instrumental|intro|outro|solo|tag|end"
 _HEAD = re.compile(rf"\s*[\[(]\s*([^\])]*\b(?:{KINDS})\b[^\])]*)[\])]\s*(?:x\s*(\d+))?\s*|\s*((?:{KINDS})(?:\s+\d+)?)\s*:\s*", re.I)
 TIMES = r"x\s*\d+|\d+\s*(?:x|times)"
 AGAIN = r"repeat(?:s|ed)?|again|twice"  # only after the name of a part that nobody sings: "(break again)" may be a line
@@ -19,7 +19,9 @@ def _heading(raw: str):
     if head and head.group(1) and raw.strip().startswith("("):
         name = re.search(KINDS, head.group(1), re.I)
         before, after = head.group(1)[:name.start()], head.group(1)[name.end():]
-        often = f"{TIMES}|{AGAIN}" if re.fullmatch("verse|pre-?chorus|chorus|refrain|bridge", name.group(), re.I) else TIMES
+        if name.group().lower() == "end" and before.strip().lower() not in ("", "the"):
+            return None  # "(love without end)" is sung
+        often = f"{TIMES}|{AGAIN}" if re.fullmatch("verse|pre[- ]?chorus|chorus|refrain|bridge", name.group(), re.I) else TIMES
         if _SUNG.search(before.replace("’", "'")) or len(before.split()) > 3 or not re.fullmatch(rf"\s*(\d+|{often}|[A-Z])?\s*([-:,.].*)?", after, re.I):
             return None
     return head
@@ -104,10 +106,12 @@ def sheet(lines: list[str]) -> list[dict]:
             for (places, _), (n, _) in zip(first["lines"], b["lines"]):
                 places.append(n)
         last = out[-1] if out else None
+        again = {"times": b["times"], "places": [n for n, _ in b["lines"]], "first": first if b["lines"] else None}
         if last and not last["lines"] and last["kind"] == kind:
             last["times"] += b["times"]
+            last["again"].append(again)
         else:
-            out.append({"mark": f"({kind})", "kind": kind, "times": b["times"], "lines": []})
+            out.append({"mark": f"({kind})", "kind": kind, "times": b["times"], "lines": [], "again": [again]})
     for part in out:
         if part["times"] > 1 and part["mark"]:
             part["mark"] += f" x{part['times']}"
@@ -120,34 +124,37 @@ def chords_over(text: str, row: dict, chords: list[dict], until: float):
     if row.get("start") is None:
         return None
     words = list(re.finditer(r"\S+", text))
-    starts, n = [], 0
+    known, n = [], 0  # (time, first letter, the letter after it): one for each word, and for each half of "half-way"
     times = row.get("word_starts") or []
     for w in words:
+        halves = [(w.start() + h.start(), w.start() + h.end()) for h in re.finditer(r"[^\W_]+(?:['’][^\W_]+)*", w.group())]
         size = len(plain(w.group()))
-        starts.append(next((t for t in times[n:n + size] if t is not None), None))
+        if len(halves) != size or size < 2:
+            halves = [(w.start(), w.end())] * size
+        known += [(t, *half) for t, half in zip(times[n:n + size], halves) if t is not None]
         n += size
     if n != len(times):  # no time for each word: only the chord at the start of the line is known
-        starts = [None] * len(words)
-    if words:
-        starts[0] = row["start"] if starts[0] is None else starts[0]
-    known = [(t, w) for t, w in zip(starts, words) if t is not None]
+        known = []
+    if words and (not known or known[0][1] >= words[0].end()):
+        known.insert(0, (row["start"], words[0].start(), words[0].end()))
     first = known[0][0] if known else row["start"]
     def leads(c):  # heard by the time the line begins, and not the change that comes with its second word
         late = c["start"] - first
-        return late <= 0 or late <= 0.3 and all(late <= abs(c["start"] - t) for t, _ in known[1:])
+        return late <= 0 or late <= 0.3 and all(late <= abs(c["start"] - k[0]) for k in known[1:])
     now = [c for c in chords if leads(c)]
     over = {words[0].start(): now[-1]["chord"]} if now and words else {}
+    held = []  # changes between two words stand after the one before them; two changes under one long word are both printed
     for c in chords:
-        if leads(c) or not c["start"] < until:
+        if leads(c) or not c["start"] < until or not known:
             continue
         near = min(known, key=lambda k: abs(k[0] - c["start"]))
-        if abs(near[0] - c["start"]) > 0.5:  # between two words: it stands after the one before it
-            before = [k for k in known if k[0] <= c["start"]][-1][1]
-            over[before.end() + (1 if before is words[-1] else 0)] = c["chord"]
+        if abs(near[0] - c["start"]) > 0.5:
+            end = [k for k in known if k[0] <= c["start"]][-1][2]
+            held.append((end + (1 if end == words[-1].end() else 0), c["chord"]))
         else:
-            over[near[1].start()] = c["chord"]
+            over[near[1]] = c["chord"]
     out = []
-    for at, name in sorted(over.items()):
+    for at, name in sorted([*over.items(), *held], key=lambda x: x[0]):
         if name != "N" and (not out or out[-1][1] != name):
             out.append((at, name))
     return out
