@@ -42,6 +42,9 @@ addition: the AI notice under it.
 - A line that Lyric Timer is not sure about gets no chords, and the page says how many lines that is.
 - Chords read as plain major and minor. A part that plays several notes at once (keys, strummed guitar) is not written down
   note for note. The rhythm is rounded to sixteenth notes. Bars have four beats unless `--beats 3` (a waltz) says otherwise.
+- The bar lines are placed where most chords change, so a singer who starts early does not shift them. This needs a steady
+  tempo, as AI-made songs have. When the chords do not tell, the page says so and bar 1 starts at the first note. A song that
+  changes its speed comes out with wrong bar lines.
 - The PDFs show Western letters only. The Word files show all.
 
 ## Needs

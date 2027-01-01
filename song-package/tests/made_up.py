@@ -33,15 +33,16 @@ def write(path, *sides):
     return path
 
 
-def build(folder):
-    """Writes the song, its stems, the lyrics and Lyric Timer's file. Returns (song, stems, lyrics, timed, truth)."""
-    length = int(RATE * BEAT * 4 * len(PLAYED))
+def build(folder, lead=0, early=0):
+    """Writes the song, its stems, the lyrics and Lyric Timer's file. Returns (song, stems, lyrics, timed, truth).
+    lead: bars played before the singing. early: beats that the singer starts before the bar."""
+    length = int(RATE * BEAT * 4 * (lead + len(PLAYED)))
     voice, bass, left, right = (np.zeros(length) for _ in range(4))
 
     def put(track, at, sound):
         a = int(at * RATE)
         track[a:a + len(sound)] += sound[:max(0, length - a)]
-    for bar, name in enumerate(PLAYED):
+    for bar, name in enumerate(PLAYED[-lead:] * bool(lead) + PLAYED):
         at, notes = bar * 4 * BEAT, CHORDS[name]
         put(bass, at, tone(notes[0] - 12 if notes[0] > 52 else notes[0], 4 * BEAT - .05, (1, .4, .2), .2))
         for n, m in enumerate(notes):
@@ -52,7 +53,7 @@ def build(folder):
     for n, text in enumerate(sheet):
         row = {"line_index": n, "text": text, "start": None, "end": None, "word_starts": [], "flagged": False, "reasons": []}
         if text in LINES:
-            at, starts = sung * 8 * BEAT, []
+            at, starts = ((lead + 2 * sung) * 4 - early) * BEAT, []
             for k, word in enumerate(text.split()):
                 start = at + k * BEAT
                 put(voice, start, tone(TUNE[(sung + k) % 8], BEAT * .9))

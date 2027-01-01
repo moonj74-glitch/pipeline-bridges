@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import VERSION, words
+from . import VERSION, beat, words
 
 NEEDS = {"reportlab": "reportlab", "docx": "python-docx", "verovio": "verovio"}  # what Python calls it: what it is called to get it
 
@@ -192,12 +192,17 @@ def build(a, making: Path) -> dict:
     whole = listen(catcher, song, work / "Whole song", True, a.tempo, a.key)
     sung = listen(catcher, voice, work / "Vocals", False, a.tempo, a.key) if voice else whole
     tempo, key = (a.tempo or sung["tempo"]["bpm"] or whole["tempo"]["bpm"]), (a.key or whole["key"]["name"] or sung["key"]["name"])
+    chords = whole["chords"] or []
+    bpm, bar, sure = beat.fit(tempo or 100, sung["notes"], [c["start"] for c in chords if c["chord"] != "N"], a.beats, bool(a.tempo))
+    if not sure:
+        check.append("It was not certain where the bars begin, so bar 1 starts at the first note. The bar lines may be wrong.")
+    elif not a.tempo:
+        tempo = bpm
     if not a.tempo:
-        check.append(f"The tempo {round(tempo, 1) if tempo else 'was not found'} is a guess. If it is wrong, every bar line is wrong. Give it with --tempo.")
+        check.append(f"The tempo {round(tempo, 1) if tempo else 'was not found'} is a guess. It may be half or double. Give it with --tempo if you know it.")
     if not a.key:
         check.append(f"The key {key or 'was not found'} is a guess. Give it with --key.")
     tempo = tempo or 100
-    chords = whole["chords"] or []
     if not voice:
         check.append("There is no vocal stem, so the melody was picked out of the whole song. Expect more wrong notes.")
 
@@ -238,7 +243,7 @@ def build(a, making: Path) -> dict:
     for name, heard, main in playing:
         if heard["notes"]:
             names.append((name, main))
-            asks.append({"notes": heard["notes"], "title": a.title, "bpm": tempo, "key": key, "beats": a.beats, "chords": [c for c in chords if c["chord"] != "N"]})
+            asks.append({"notes": heard["notes"], "title": a.title, "bpm": bpm, "origin": bar if sure else None, "key": key, "beats": a.beats, "chords": [c for c in chords if c["chord"] != "N"]})
         else:
             missing.append(f"{name.upper()}{' AND LEAD CHART' if main else ''}. No notes were found.")
     if asks:
@@ -255,7 +260,7 @@ def build(a, making: Path) -> dict:
             score.write_pdf(paper / f"{a.file_title} - {name}.pdf", xml, info, name, label)
             if main:
                 chart.mkdir()
-                xml, under = score.add_words(got["xml"], got["origin"], tempo, said)
+                xml, under = score.add_words(got["xml"], got["origin"], bpm, said)
                 (chart / f"{a.file_title} - Lead chart.musicxml").write_text(xml, encoding="utf-8")
                 score.write_pdf(chart / f"{a.file_title} - Lead chart.pdf", xml, info, "Lead chart", label)
                 shutil.copy2(work / ("Vocals" if voice else "Whole song") / "tab.txt", chart / f"{a.file_title} - Guitar tab of the melody.txt")

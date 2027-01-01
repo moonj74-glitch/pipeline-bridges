@@ -217,3 +217,16 @@ def test_an_unfinished_folder_from_somewhere_else_is_not_touched(song, tmp_path,
     (old / "mine.txt").write_text("mine")
     assert cli.main(ask(song, tmp_path / "P")) == 2
     assert (old / "mine.txt").exists() and "Move it away first" in capsys.readouterr().err
+
+
+def test_every_chord_starts_a_bar_although_the_singer_comes_in_early(tmp_path, capsys):
+    """Two bars are played first, the singer starts one beat before the third, and nobody tells the tempo."""
+    song = made_up.build(tmp_path, lead=2, early=1)
+    cli.main(ask(song, tmp_path / "P", "--key", "G"))
+    told = json.loads((tmp_path / "P" / "8 Heard by the computer" / "package.json").read_text(encoding="utf-8"))
+    assert abs(told["tempo"] - 90) < .5 and "where the bars begin" not in capsys.readouterr().out
+    for part in ("7 Lead chart/Lantern Hill - Lead chart", "6 Sheet music/Lantern Hill - Bass"):
+        bars = re.findall(r"<measure.*?</measure>", (tmp_path / "P" / f"{part}.musicxml").read_text(encoding="utf-8"), re.S)
+        names = [re.findall(r"<root-step>(.)</root-step>", b) for b in bars]
+        assert all(len(n) <= 1 for n in names) and sum(map(len, names)) >= 13
+        assert all(re.search(r"(<measure[^>]*>|</attributes>|</direction>)<harmony>", b) and "<offset" not in b for b, n in zip(bars, names) if n)
