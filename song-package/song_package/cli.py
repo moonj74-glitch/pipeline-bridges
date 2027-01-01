@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -15,7 +16,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import VERSION, score, sheets, words
+from . import VERSION, words
+
+NEEDS = {"reportlab": "reportlab", "docx": "python-docx", "verovio": "verovio"}  # what Python calls it: what it is called to get it
 
 SOUNDS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aif", ".aiff"}
 NOTICE = "Made with the help of AI."
@@ -120,7 +123,31 @@ def with_chords(parts: list, rows: list, chords: list) -> tuple[list, int]:
     return out, bare
 
 
+def ready():
+    """Everything the program needs, looked for before the work starts: listening to a song takes minutes."""
+    lack = [name for module, name in NEEDS.items() if importlib.util.find_spec(module) is None]
+    if lack:
+        raise Problem(f"Not on this computer yet: {', '.join(lack)}. Free. Nothing was started. To get {'it' if len(lack) == 1 else 'them'}: py -m pip install {' '.join(lack)}")
+    lack = [name for name in ("node", os.environ.get("FFMPEG") or "ffmpeg") if not shutil.which(name)]
+    if lack:
+        raise Problem(f"Not found on this computer: {', '.join(lack)}. Nothing was started.")
+
+
 def make(a) -> dict:
+    """Builds in a folder called "(unfinished)". If it stops halfway, that folder goes away, so the next try can start."""
+    ready()
+    making = Path(a.out).with_name(Path(a.out).name + " (unfinished)")
+    was_there = making.exists()
+    try:
+        return build(a, making)
+    except BaseException:
+        if not was_there:  # only what this try made itself: copies and drafts
+            shutil.rmtree(making, ignore_errors=True)
+        raise
+
+
+def build(a, making: Path) -> dict:
+    from . import score, sheets
     song, lyrics, out = Path(a.song), Path(a.lyrics), Path(a.out)
     for path in (song, lyrics, *([Path(a.timed)] if a.timed else [])):
         if not path.is_file():
@@ -129,7 +156,6 @@ def make(a) -> dict:
         raise Problem("The package never goes into OneDrive. Choose another folder.")
     if out.exists():
         raise Problem(f"This folder is already there, and nothing is written over: {out}")
-    making = out.with_name(out.name + " (unfinished)")
     if making.exists():
         raise Problem(f"Left from a try that stopped. Move it away first: {making}")
     catcher = Path(a.song_catcher or os.environ.get("SONG_CATCHER") or _home() / "CodeTests" / "song-catcher-private")

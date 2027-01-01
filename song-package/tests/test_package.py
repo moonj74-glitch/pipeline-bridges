@@ -188,3 +188,32 @@ def test_lyric_timer_is_started_where_the_launcher_says(song, tmp_path, monkeypa
     monkeypatch.setenv("LYRIC_TIMER_PYTHON", sys.executable)
     cli.main(ask(song, tmp_path / "P", "--tempo", "90", "--key", "G", timed=False))
     assert (tmp_path / "P" / "4 Chord sheet" / "Lantern Hill (CRD).pdf").exists()
+
+
+@pytest.mark.parametrize("gone", ["verovio", "reportlab", "docx"])
+def test_a_missing_package_is_named_before_anything_starts(song, tmp_path, capsys, monkeypatch, gone):
+    """On a real song it worked for minutes first (found by Claude Code PC seat, 2027-01-01)."""
+    real = cli.importlib.util.find_spec
+    monkeypatch.setattr(cli.importlib.util, "find_spec", lambda name, *a: None if name == gone else real(name, *a))
+    monkeypatch.setattr(cli, "listen", lambda *a: pytest.fail("It began to work."))
+    assert cli.main(ask(song, tmp_path / "P")) == 2
+    told = capsys.readouterr().err
+    assert cli.NEEDS[gone] in told and "pip install" in told and not list(tmp_path.iterdir())
+
+
+def test_a_try_that_stops_leaves_nothing_in_the_way(song, tmp_path, monkeypatch, capsys):
+    def stop(*a):
+        raise cli.Problem("It stopped here.")
+    with monkeypatch.context() as m:
+        m.setattr(cli, "engrave", stop)
+        assert cli.main(ask(song, tmp_path / "P")) == 2
+    assert not list(tmp_path.iterdir()) and "It stopped here." in capsys.readouterr().err
+    assert cli.main(ask(song, tmp_path / "P")) == 1 and (tmp_path / "P").is_dir()
+
+
+def test_an_unfinished_folder_from_somewhere_else_is_not_touched(song, tmp_path, capsys):
+    old = tmp_path / "P (unfinished)"
+    old.mkdir()
+    (old / "mine.txt").write_text("mine")
+    assert cli.main(ask(song, tmp_path / "P")) == 2
+    assert (old / "mine.txt").exists() and "Move it away first" in capsys.readouterr().err
