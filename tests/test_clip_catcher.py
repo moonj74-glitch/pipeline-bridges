@@ -187,3 +187,13 @@ def test_a_copied_clip_stays_quiet_when_its_download_is_cleared_away(pc):
     assert pc.go("--run") == 0
     download.unlink()
     assert pc.go("--run") == 0 and pc.go() == 0
+
+
+def test_it_waits_for_a_second_clip_that_is_still_arriving(pc):
+    """Found by GPT."""
+    pc.clip("older.mp4", b"abc")
+    newer = pc.clip("newer.mp4", b"xyz", age=0)
+    pc.order("3 | shot.mp4")
+    assert pc.go("--run") == 0 and not list(pc.cut.iterdir())
+    os.utime(newer, (time.time() - 60,) * 2)
+    assert pc.go("--run") == 1 and not list(pc.cut.iterdir()) and "a person must choose" in pc.record()

@@ -154,7 +154,7 @@ def one_pass(lists: Path, downloads: Path, run: bool, record: str | None = None)
         problems += wrong
         for size, target in found:
             rows.setdefault(target, set()).add(size)
-    clips, seen, broken, barred = [], {}, set(), set()
+    clips, seen, broken, barred, arriving = [], {}, set(), set(), set()
     for p in sorted(downloads.iterdir()):
         if p.suffix.lower() not in CLIPS or not p.is_file():
             continue
@@ -168,16 +168,21 @@ def one_pass(lists: Path, downloads: Path, run: bool, record: str | None = None)
             seen[p] = (now.st_size, now.st_mtime_ns)
             if cut:
                 broken.add(p)
+        else:  # not opened while something still writes it
+            arriving.add(p)
+            clips.append((p, {p.stat().st_size}))
     fitting = {target: [p for p, sizes in clips if sizes & wanted and (target is None or p.suffix.lower() == target.suffix.lower())]
                for target, wanted in rows.items()}
     doubtful = set(fitting.pop(None, []))
-    done, left, said = [], {p for p, _ in clips}, (record or "").casefold().splitlines()
+    done, left, said = [], {p for p, _ in clips} - arriving, (record or "").casefold().splitlines()
     for target, fits in fitting.items():
         place = f"{target.parent.relative_to(videos_root())} | {target.name}"  # two songs may both have a shot.mp4
         if len(rows[target]) > 1:
             problems.append(f"{place}: the lists give it more than one size")
             continue
         told = [x for x in said if f" | {place} | from ".casefold() in x or f" | {place}: {MISSED}".casefold() in x]
+        if arriving & set(fits):
+            continue  # it may be the one that was meant: wait until it is done
         if not fits:  # not here yet, or already copied and cleared away
             if target.exists() and record is not None and not told:
                 problems.append(f"{place}: {MISSED}; its download is gone, so it was not compared")
