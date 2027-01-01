@@ -34,6 +34,7 @@ TOOLS = {
     "lyric-timer": (ROOT / "lyric-timer", "lyric_timer", "song and lyrics to timed lyrics", None),
     "song-catcher": (HOME / "CodeTests" / "song-catcher-private", "tools/listen.js",
                      "one sound file to MIDI, tab, chords and sheet music", None),
+    "song-package": (ROOT / "song-package", "song_package", "a finished AI song to its sheets, MIDI and lead chart", None),
     "draft-stills": (ROOT / "draft-stills", "draft_stills", "shot list to draft pictures", "--run"),
     "animator": (ROOT / "offline-music-animator-v2", "music-video.js", "pictures and song to video", "--run"),
     "lipsync": (HOME / "CodeTests" / "lip-sync-studio", "lipsync", "cartoon lip-sync shots", None),
@@ -96,6 +97,11 @@ def command(name: str, args: list) -> tuple:
     if speech and own.is_file():
         python = str(own)
     env["PYTHONPATH"] = os.pathsep.join(paths)
+    if name == "song-package":  # it starts Lyric Timer itself, on the Python that has the speech library
+        env["LYRIC_TIMER_PATH"] = os.pathsep.join((str(ROOT / "lyric-timer"), str(SPEECH)))
+        env.setdefault("SONG_CATCHER", str(TOOLS["song-catcher"][0]))
+        if own.is_file():
+            env["LYRIC_TIMER_PYTHON"] = str(own)
     if name.startswith("lipsync") and RHUBARB.is_file():
         env.setdefault("LSS_RHUBARB", str(RHUBARB))
     if name in ("plaud", "archive-index") and not any(a.startswith("--conf") for a in args):

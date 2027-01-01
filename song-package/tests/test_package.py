@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 import docx
@@ -173,3 +174,17 @@ def test_a_waltz_has_three_beats_in_a_bar(song, tmp_path):
     assert "<beats>3</beats>" in xml
     bars = [sum(map(int, re.findall(r"<duration>(\d+)</duration>", b))) for b in re.findall(r"<measure.*?</measure>", xml, re.S)]
     assert set(bars) == {12}
+
+
+def test_lyric_timer_is_started_where_the_launcher_says(song, tmp_path, monkeypatch):
+    """On Jason's PC it has its own Python and its own folders."""
+    home = tmp_path / "timer" / "lyric_timer"
+    home.mkdir(parents=True)
+    (home / "__init__.py").write_text("")
+    (home / "__main__.py").write_text(
+        "import shutil, sys\na = sys.argv\nout = a[a.index('--output') + 1]\nassert '--run' in a\n"
+        f"shutil.copy({str(song[3])!r}, out + '.confidence.json')\n")
+    monkeypatch.setenv("LYRIC_TIMER_PATH", str(home.parent))
+    monkeypatch.setenv("LYRIC_TIMER_PYTHON", sys.executable)
+    cli.main(ask(song, tmp_path / "P", "--tempo", "90", "--key", "G", timed=False))
+    assert (tmp_path / "P" / "4 Chord sheet" / "Lantern Hill (CRD).pdf").exists()

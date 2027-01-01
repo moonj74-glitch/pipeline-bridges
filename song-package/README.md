@@ -48,7 +48,8 @@ addition: the AI notice under it.
 
 Python 3.11 or newer with `reportlab`, `python-docx` and `verovio` (all free, all allowed for commercial use); Node and FFmpeg;
 Song Catcher's source (`--song-catcher`, or the setting `SONG_CATCHER`, or `CodeTests\song-catcher-private`); and Lyric Timer
-from branch `claude/20270101-repeated-words`, the first version that gives a time for each word.
+from branch `claude/20270101-repeated-words`, the first version that gives a time for each word. If it runs on another
+Python, `LYRIC_TIMER_PYTHON` and `LYRIC_TIMER_PATH` say which one; Jason's Tools sets both.
 
 ## Tests
 

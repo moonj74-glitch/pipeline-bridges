@@ -81,7 +81,12 @@ def listen(catcher: Path, sound: Path, folder: Path, band: bool, tempo, key) -> 
 
 def time_words(sound: Path, lyrics: Path, folder: Path) -> dict:
     out = folder / "Timed lyrics.lrc"
-    r = _run([sys.executable, "-m", "lyric_timer", "--audio", sound, "--lyrics", lyrics, "--output", out, "--run", "--json"])
+    # Lyric Timer may live with the speech program and its own Python; the launcher says where.
+    env = dict(os.environ)
+    if env.get("LYRIC_TIMER_PATH"):
+        env["PYTHONPATH"] = env["LYRIC_TIMER_PATH"]
+    r = _run([env.get("LYRIC_TIMER_PYTHON") or sys.executable, "-m", "lyric_timer", "--audio", sound, "--lyrics", lyrics,
+              "--output", out, "--run", "--json"], env=env)
     told = Path(f"{out}.confidence.json")
     if r.returncode or not told.exists():
         raise Problem(f"Lyric Timer could not time the words: {(r.stderr or r.stdout).strip()[-300:]}")

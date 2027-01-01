@@ -1,4 +1,5 @@
 """The one launcher: money needs Jason's yes, and each tool gets its own setup. Nothing real is started."""
+import os
 import json
 import subprocess
 import sys
@@ -80,3 +81,11 @@ def test_it_starts_from_any_folder(tmp_path):
 def test_song_catcher_is_free_and_runs_its_own_file(started):
     assert suite.main(["song-catcher", "song.wav", "out", "--band"]) == 7
     assert started[-1][0][0] == "node" and Path(started[-1][0][1]).name == "listen.js"
+
+
+def test_the_song_package_finds_lyric_timer_on_its_own_python():
+    """It starts Lyric Timer itself, which needs the speech program's folder. Claude (claude-opus-5-6), 2027-01-01."""
+    argv, env = suite.command("song-package", ["make"])
+    assert argv[1:] == ["-m", "song_package", "make"]
+    assert env["LYRIC_TIMER_PATH"].split(os.pathsep) == [str(suite.TOOLS["lyric-timer"][0]), str(suite.SPEECH)]
+    assert env["SONG_CATCHER"]
