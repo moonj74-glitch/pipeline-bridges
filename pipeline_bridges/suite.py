@@ -42,6 +42,8 @@ TOOLS = {
     "qc": (ROOT / "qc-gate", "qc_gate", "checks finished videos", None),
     "bridges": (ROOT / "pipeline-bridges", "pipeline_bridges", "the song's job file and the steps between tools",
                 "--approve-spend"),
+    "clip-catcher": (ROOT / "pipeline-bridges", "pipeline_bridges.clip_catcher",
+                     "new clips from Downloads into the right song folder", None),
     "status-board": (ROOT / "status-board", "status_board", "one page from notes and tool results", None),
     "drift": (ROOT / "drift-checker", "drift_checker", "finds copies and notes that no longer match", None),
     "publishing-check": (HOME / "publishing-checker", "publishing_checker", "approved chapters against a book file", None),

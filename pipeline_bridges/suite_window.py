@@ -39,6 +39,7 @@ CHECKS = ["P28 e-book note links", "P30 e-book accessibility", "P29 store listin
           "P25 Bible quotes in a manuscript", "P26 quotes that may need permission", "P33 fonts",
           "P23 fake-motion flags in notes", "P31 release codes", "P13 prompt labels", "P14 filing"]
 
+CATCH = {"Only show me": [], "Copy them": ["--run"]}
 HEARD = {"One voice or instrument alone": [], "A finished song with a band": ["--band"]}
 
 TOOLS = [
@@ -84,6 +85,10 @@ TOOLS = [
              fields=[("words", "The words", "text", "")], go=["title", "{words}"], saves=str(suite.HOME / "Creative Tools" / "AAA Local Studio 02")),
         dict(tool="bridges", title="Look at a song's job file", does="Shows where one song stands in the video steps.",
              fields=[("job", "The job file", "file", "*.json")], go=["job", "show", "--job", "{job}"]),
+        dict(tool="clip-catcher", title="Put new clips in their song folder", does="Copies clips from Downloads under the right names, using the clip lists. It never moves or replaces anything.",
+             fields=[("lists", "The folder with the clip lists", "folder", str(SHARED / "07 Master Boxes" / "Music Video" / "Inbox")),
+                     ("do", "What to do", "choice", list(CATCH))],
+             go=["--lists", "{lists}", "{do}"], means=CATCH),
         dict(tool="qc", title="Check finished videos", does="Looks for silence, bad loudness and damage. It changes nothing.",
              fields=[("videos", "The folder of videos", "folder", "")],
              go=["scan", "--folder", "{videos}", "--out", "{out}\\Video check.md"]),

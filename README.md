@@ -8,6 +8,21 @@ One-shot, local bridge code for Jason Moon's 2026-12-18 item 4. This package doe
 
 Sending one prompt to several AI reviewers and collecting the replies is separate: see [Dispatch Desk](dispatch_desk/README.md).
 
+## Clip Catcher: new clips into the right song folder
+
+```powershell
+py -m pipeline_bridges.suite clip-catcher --lists "C:\Users\jason\Dropbox\AAA - Music Videos\AI TESTS\07 Master Boxes\Music Video\Inbox"
+```
+
+That only shows what it would do; add `--run` to copy. Whoever orders clips puts a text file named `CLIP LIST - <anything>.txt` in that folder:
+
+```
+TO: C:\Users\jason\Dropbox\AAA - Music Videos\Where I Want to Be\03 Cut
+26445501 | WIWTB 18 - A1 S02 Clay Rising On The Wheel - Try 1.mp4
+```
+
+The number is the clip's exact size in bytes, as the video service gives it; Kling's extra block is allowed for. A clip is copied only when it fits one line and no other, the copy is read back and compared, and a taken name is left alone. It cannot see what is in the picture: look at each clip before cutting. What was copied or needs a look is added to `CLIP CATCHER - Record.txt` in the same folder. Downloads that are on no list are named on the screen only. One run is one look; it does not keep watching by itself.
+
 ## Item 4(a): per-song `job.json`
 
 The manifest is explicitly marked `"manifest_type": "aaa-song-pipeline"` so it cannot be confused with local-tape-transcriber's different `job.json`. It records approved input paths and hashes, normalized shots and their state, per-character face references and manually confirmed mouth settings, timing review, tool paths, outputs, and append-only history. Manifest writes are locked and atomic; tool execution is serialized per job, starts with a `running` record, and completes only against the same revision. A crash or concurrent edit leaves a manual-recovery state rather than a silent success. Credential-like keys and common secret value patterns are refused.

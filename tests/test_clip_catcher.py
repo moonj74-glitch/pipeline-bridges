@@ -1,0 +1,119 @@
+"""Made-up clips in made-up folders. Claude Code PC seat (claude-opus-5-6), 2027-01-01."""
+import os
+import struct
+import time
+
+import pytest
+
+from pipeline_bridges import clip_catcher, paths
+
+
+def box(kind, body):
+    return struct.pack(">I4s", len(body) + 8, kind) + body
+
+
+@pytest.fixture
+def pc(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "ROOT", tmp_path)
+
+    class PC:
+        cut = tmp_path / "Dropbox" / "AAA - Music Videos" / "A Song" / "03 Cut"
+        lists, downloads = tmp_path / "lists", tmp_path / "Downloads"
+
+        def clip(self, name, body, age=60):
+            p = self.downloads / name
+            p.write_bytes(body)
+            os.utime(p, (time.time() - age,) * 2)
+            return p
+
+        def order(self, *rows, to=None, name="CLIP LIST - one.txt"):
+            (self.lists / name).write_text("\n".join([f"TO: {to or self.cut}", *rows]), encoding="utf-8")
+
+        def go(self, *more):
+            return clip_catcher.main(["--lists", str(self.lists), "--downloads", str(self.downloads), *more])
+
+        def record(self):
+            p = self.lists / clip_catcher.RECORD
+            return p.read_text(encoding="utf-8") if p.exists() else ""
+    for folder in (PC.cut, PC.lists, PC.downloads):
+        folder.mkdir(parents=True)
+    return PC()
+
+
+def test_a_listed_clip_is_copied_once_and_written_down(pc):
+    original = pc.clip("kling_1.mp4", b"x" * 500)
+    pc.order("500 | S1 - A - Try 1.mp4")
+    assert pc.go("--run") == 0 and pc.go("--run") == 0
+    assert (pc.cut / "S1 - A - Try 1.mp4").read_bytes() == original.read_bytes()
+    assert pc.record().count("COPIED") == 1 and "from kling_1.mp4" in pc.record()
+    assert [p.name for p in pc.cut.iterdir()] == ["S1 - A - Try 1.mp4"]
+
+
+def test_without_run_nothing_changes(pc, capsys):
+    pc.clip("a.mp4", b"x" * 500)
+    pc.order("500 | S1.mp4")
+    assert pc.go() == 0
+    assert "WOULD COPY: 1" in capsys.readouterr().out and not list(pc.cut.iterdir()) and not pc.record()
+
+
+def test_the_extra_block_in_a_kling_download_is_allowed_for(pc):
+    plain = box(b"ftyp", b"1" * 24), box(b"mdat", b"2" * 400)
+    pc.clip("a.mp4", plain[0] + box(b"uuid", b"3" * 90) + plain[1])
+    pc.order(f"{len(plain[0] + plain[1]):,} | S1.mp4")
+    assert pc.go("--run") == 0 and (pc.cut / "S1.mp4").stat().st_size == (pc.downloads / "a.mp4").stat().st_size
+
+
+def test_it_never_guesses(pc, capsys):
+    pc.clip("a.mp4", b"x" * 500), pc.clip("b.mp4", b"y" * 500)  # one line, two different clips
+    pc.clip("c.mp4", b"z" * 600)                                # two lines, one clip
+    pc.clip("holiday.mp4", b"h" * 700)                          # on no list
+    pc.order("500 | S1.mp4", "600 | S2.mp4", "600 | S3.mp4")
+    assert pc.go("--run") == 1 and not list(pc.cut.iterdir())
+    assert "holiday.mp4" in capsys.readouterr().out
+    assert pc.record().count("a person must choose") == 3
+    assert "holiday" not in pc.record()  # other people read the record
+    pc.go("--run")
+    assert pc.record().count("a person must choose") == 3
+
+
+def test_the_same_clip_downloaded_twice_is_no_problem(pc):
+    pc.clip("a.mp4", b"x" * 500), pc.clip("a (1).mp4", b"x" * 500)
+    pc.order("500 | S1.mp4")
+    assert pc.go("--run") == 0 and (pc.cut / "S1.mp4").exists()
+
+
+def test_a_taken_name_is_never_overwritten(pc):
+    (pc.cut / "S1.mp4").write_bytes(b"older work")
+    pc.clip("a.mp4", b"x" * 500)
+    pc.order("500 | S1.mp4")
+    assert pc.go("--run") == 1 and (pc.cut / "S1.mp4").read_bytes() == b"older work"
+    with pytest.raises(FileExistsError):  # also when the name is taken during the copy
+        clip_catcher.copy(pc.downloads / "a.mp4", pc.cut / "S1.mp4")
+    assert [p.name for p in pc.cut.iterdir()] == ["S1.mp4"]
+
+
+def test_a_copy_that_does_not_match_is_thrown_away(pc, monkeypatch):
+    pc.clip("a.mp4", b"x" * 500)
+    pc.order("500 | S1.mp4")
+    monkeypatch.setattr(paths, "sha256", lambda p: "other")
+    assert pc.go("--run") == 1 and not list(pc.cut.iterdir()) and "did not match" in pc.record()
+
+
+def test_a_clip_that_is_still_arriving_waits(pc):
+    pc.clip("a.mp4", b"x" * 500, age=0)
+    pc.order("500 | S1.mp4")
+    assert pc.go("--run") == 0 and not list(pc.cut.iterdir())
+
+
+@pytest.mark.parametrize("row", ["500 | ..\\S1.mp4", "500 | sub/S1.mp4", "500 | S1.exe", "500 | S1.mp4:x.mp4"])
+def test_a_list_cannot_send_a_clip_anywhere_else(pc, row):
+    pc.clip("a.mp4", b"x" * 500)
+    pc.order(row)
+    assert pc.go("--run") == 1 and not list(pc.cut.iterdir())
+
+
+def test_only_song_folders_are_allowed(pc, tmp_path):
+    pc.clip("a.mp4", b"x" * 500)
+    pc.order("500 | S1.mp4", to=tmp_path / "Downloads")
+    assert pc.go("--run") == 1 and not (pc.downloads / "S1.mp4").exists()
+    assert "song's folder" in pc.record() and "no usable TO:" in pc.record()
