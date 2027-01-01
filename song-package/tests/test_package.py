@@ -1,0 +1,175 @@
+"""The whole road on a made-up song, with the real Song Catcher, FFmpeg and Verovio. Lyric Timer's answer is made up."""
+import hashlib
+import json
+import os
+import re
+import shutil
+from pathlib import Path
+
+import docx
+import made_up
+import pytest
+from pypdf import PdfReader
+
+from song_package import cli, sheets
+
+CATCHER = Path(os.environ.get("SONG_CATCHER") or Path(os.environ.get("USERPROFILE") or Path.home()) / "CodeTests" / "song-catcher-private")
+pytestmark = pytest.mark.skipif(not (CATCHER / "tools" / "listen.js").exists() or not shutil.which("node") or not (shutil.which("ffmpeg") or os.environ.get("FFMPEG")),
+                                reason="needs Song Catcher, Node and FFmpeg")
+
+
+def text(pdf):
+    return "\n".join(p.extract_text() for p in PdfReader(pdf).pages)
+
+
+@pytest.fixture(scope="module")
+def song(tmp_path_factory):
+    return made_up.build(tmp_path_factory.mktemp("song"))
+
+
+def ask(song, out, *more, stems=True, timed=True):
+    return ["make", "--song", str(song[0]), "--lyrics", str(song[2]), "--title", "Lantern Hill", "--by", "Jason Moon", "--year", "2026",
+            "--song-catcher", str(CATCHER), "--out", str(out), *(["--stems", str(song[1])] if stems else []),
+            *(["--timed", str(song[3])] if timed else []), *more]
+
+
+@pytest.fixture(scope="module")
+def package(song, tmp_path_factory):
+    out = tmp_path_factory.mktemp("out") / "Package"
+    assert cli.main(ask(song, out, "--tempo", "90", "--key", "G major")) == 1  # no lead guitar stem, so not complete
+    return out
+
+
+def test_copies_are_exact(song, package):
+    same = lambda a, b: hashlib.sha256(a.read_bytes()).digest() == hashlib.sha256(b.read_bytes()).digest()
+    assert same(song[0], package / "1 Song" / song[0].name)
+    assert len(list((package / "2 Stems").iterdir())) == 3 and all(same(s, package / "2 Stems" / s.name) for s in song[1].iterdir())
+
+
+def test_the_chord_sheet_is_laid_out_as_in_his_songbooks(package):
+    for tag, folder in (("LYR", "3 Lyric sheet"), ("CRD", "4 Chord sheet")):
+        said = text(package / folder / f"Lantern Hill ({tag}).pdf")
+        lines = [x.strip() for x in said.splitlines() if x.strip()]
+        assert lines[:4] == (["Lantern Hill", "Chords", "2026", "Written By Jason Moon"] if tag == "CRD" else ["Lantern Hill", "2026", "Written By Jason Moon", made_up.LINES[0]])
+        assert said.count("(Chorus)") == 2 and said.count("Carry the lantern home") == 1
+        assert "\u00a9 Full Moon Music 2026" in said and "Made with the help of AI." in said
+        assert "[" not in said
+
+
+def test_the_right_chords_stand_over_the_right_words(package):
+    doc = docx.Document(package / "4 Chord sheet" / "Lantern Hill (CRD).docx")
+    got = {}
+    paragraphs = [p.text for p in doc.paragraphs]
+    for over, line in zip(paragraphs, paragraphs[1:]):
+        if line in made_up.LINES:
+            got[line] = over.split("\t")
+    # Two bars for each line; the second chord starts on its fifth beat
+    want = [[made_up.PLAYED[2 * n], made_up.PLAYED[2 * n + 1]] for n in range(6)]
+    want = {line: pair for line, pair in zip(made_up.VERSE1 + made_up.CHORUS + made_up.VERSE2, want)}
+    assert got == want
+
+
+def test_the_lead_chart_has_the_tune_the_chords_and_the_words(song, package):
+    xml = (package / "7 Lead chart" / "Lantern Hill - Lead chart.musicxml").read_text(encoding="utf-8")
+    step = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+    found = []
+    for note in re.findall(r"<note>.*?</note>", xml):
+        word = re.search(r"<text>(.*?)</text>", note)
+        if word:
+            s, alter, octave = (re.search(f"<{t}>(.*?)</{t}>", note) for t in ("step", "alter", "octave"))
+            found.append((word.group(1), 12 * (int(octave.group(1)) + 1) + step[s.group(1)] + int(alter.group(1) if alter else 0)))
+    assert found == [(word, midi) for _, word, midi in song[4]]
+    said = text(package / "7 Lead chart" / "Lantern Hill - Lead chart.pdf")
+    assert "DRAFT" in said and "kettle" in said and "Em" in said and "Tempo 90, key of G major" in said
+
+
+def test_bass_and_midi(package):
+    xml = (package / "6 Sheet music" / "Lantern Hill - Bass.musicxml").read_text(encoding="utf-8")
+    assert "<sign>F</sign>" in xml and "<octave-change>-1</octave-change>" in xml
+    assert {p.name for p in (package / "5 MIDI").iterdir()} == {"Lantern Hill - Bass.mid", "Lantern Hill - Vocal melody.mid"}
+    assert all(p.read_bytes()[:4] == b"MThd" for p in (package / "5 MIDI").iterdir())
+
+
+def test_what_is_missing_is_named(package):
+    page = (package / "READ ME FIRST.txt").read_text(encoding="utf-8-sig")
+    assert "GUITAR PART, NOTE FOR NOTE" in page.split("MISSING")[1] and "Lantern Hill (Keys).wav" in page
+    told = json.loads((package / "8 Heard by the computer" / "package.json").read_text(encoding="utf-8"))
+    assert told["complete"] is False
+    assert all(hashlib.sha256((package / n).read_bytes()).hexdigest() == h for n, h in told["files"].items())
+
+
+def test_without_stems_and_times_it_says_so_and_invents_nothing(song, tmp_path, monkeypatch, capsys):
+    def no(*a):
+        raise cli.Problem("Lyric Timer is not here.")
+    monkeypatch.setattr(cli, "time_words", no)
+    assert cli.main(ask(song, tmp_path / "P", stems=False, timed=False)) == 1
+    said = capsys.readouterr().out
+    assert said.startswith("NOT COMPLETE") and "MISSING: STEMS" in said and "MISSING: CHORD SHEET" in said
+    assert "no vocal stem" in said and "is a guess" in said and "Lyric Timer is not here." in said
+    assert not (tmp_path / "P" / "2 Stems").exists() and not (tmp_path / "P" / "4 Chord sheet").exists()
+    assert (tmp_path / "P" / "3 Lyric sheet" / "Lantern Hill (LYR).pdf").exists()
+
+
+def test_a_line_that_is_not_certain_stays_without_chords(song, tmp_path, capsys):
+    rows = json.loads(song[3].read_text(encoding="utf-8"))
+    rows["lines"][3].update(start=None, word_starts=[])
+    other = tmp_path / "t.json"
+    other.write_text(json.dumps(rows), encoding="utf-8")
+    cli.main(ask(song, tmp_path / "P", "--timed", str(other), "--tempo", "90"))
+    assert "1 of 6 lines on the chord sheet have no chords" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("more, told", [(["--timed", "WRONG"], "another lyric file"), (["--tempo", "5"], "30 to 260")])
+def test_wrong_input(song, tmp_path, capsys, more, told):
+    if "WRONG" in more:
+        wrong = tmp_path / "w.json"
+        wrong.write_text('{"lines": [{"text": "other words"}]}', encoding="utf-8")
+        more = ["--timed", str(wrong)]
+    cli.main(ask(song, tmp_path / "P", *more))
+    got = capsys.readouterr()
+    assert told in got.out + got.err
+
+
+def test_nothing_is_written_over(song, tmp_path, capsys):
+    (tmp_path / "P").mkdir()
+    (tmp_path / "P" / "mine.txt").write_text("mine")
+    assert cli.main(ask(song, tmp_path / "P")) == 2
+    assert [p.name for p in (tmp_path / "P").iterdir()] == ["mine.txt"] and "already there" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name, part", [("Song (Vocals).wav", "vocals"), ("Backing Vocals.wav", "backing vocals"), ("0 Lead Vocals.wav", "vocals"),
+                                        ("BASS.wav", "bass"), ("Lead Guitar.wav", "lead guitar"), ("Guitar.wav", ""), ("Drums.wav", "drums")])
+def test_stem_names(name, part):
+    assert cli.part_of(name) == part
+
+
+def test_a_long_song_goes_on_to_a_second_page_and_keeps_every_line(tmp_path):
+    lines = [f"this is made up line number {n} of a very long song" for n in range(90)]
+    parts = [{"mark": "(Bridge)" if k == 40 else "", "lines": [[[k], t, [(0, "G"), (12, "C#m7")]] for t in lines[k:k + 4]]} for k in range(0, 88, 4)]
+    song = {"title": "Long", "by": "Jason Moon", "date": "2026", "foot": "\u00a9 Full Moon Music 2026"}
+    sheets.write_pdf(tmp_path / "a.pdf", song, parts, True)
+    pages = PdfReader(tmp_path / "a.pdf").pages
+    said = [p.extract_text() for p in pages]
+    assert len(pages) > 1 and all("\u00a9 Full Moon Music 2026" in s for s in said)
+    assert all(t in "\n".join(said) for t in lines[:88]) and "\n".join(said).count("C#m7") == 88
+
+
+def test_flats_sharps_beams_and_many_pages_are_drawn(tmp_path):
+    """Chord names with a flat came out as black boxes at first."""
+    from song_package import score
+    names = ["Bbm", "Eb", "F#m7", "Ab/C", "Dbmaj7", "G#dim7"]
+    notes = [{"midi": 58 + n % 20, "start": n * .25, "end": n * .25 + .2} for n in range(600)]
+    got = cli.engrave(CATCHER, [{"notes": notes, "title": "Hard", "bpm": 120, "key": "Db", "chords": [{"start": n * 2, "chord": names[n % 6]} for n in range(70)]}])[0]
+    xml = score.add_beams(got["xml"])
+    assert xml.count(">begin</beam>") == xml.count(">end</beam>") == 300  # two eighths in each beat
+    pages = score.write_pdf(tmp_path / "a.pdf", xml, {"title": "Hard", "by": "Jason Moon", "foot": "x"}, "Lead chart", "")
+    said = text(tmp_path / "a.pdf")
+    assert pages > 1 and all(name in said for name in names) and f"{pages} of {pages}" in said
+
+
+def test_a_waltz_has_three_beats_in_a_bar(song, tmp_path):
+    cli.main(ask(song, tmp_path / "P", "--tempo", "90", "--key", "G", "--beats", "3"))
+    xml = (tmp_path / "P" / "7 Lead chart" / "Lantern Hill - Lead chart.musicxml").read_text(encoding="utf-8")
+    assert "<beats>3</beats>" in xml
+    bars = [sum(map(int, re.findall(r"<duration>(\d+)</duration>", b))) for b in re.findall(r"<measure.*?</measure>", xml, re.S)]
+    assert set(bars) == {12}

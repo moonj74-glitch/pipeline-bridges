@@ -1,0 +1,306 @@
+"""py -m song_package make --song ... --lyrics ... --title ... --by ... --year ... --out NEW_FOLDER
+
+One finished AI-written song in, every file that belongs with it out: the song, its stems, the lyric sheet, the chord sheet,
+MIDI, sheet music and the lead chart. Free, on this computer only. Nothing is written over. What could not be made is named."""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from . import VERSION, score, sheets, words
+
+SOUNDS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aif", ".aiff"}
+NOTICE = "Made with the help of AI."
+# What is in a stem, by its file name. Only a part that plays one note at a time can be written down note for note.
+PARTS = [("backing vocals", r"back(ing|up)?[ _-]*(vocal|vox)|harmon(y|ies)|choir"), ("vocals", r"vocal|vox|voice|sing"),
+         ("bass", r"bass(?!oon)"), ("drums", r"drum|percussion|kick|snare"), ("lead guitar", r"lead[ _-]*guitar|guitar[ _-]*lead|solo")]
+SINGLE = ("vocals", "bass", "lead guitar")
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+class Problem(Exception):
+    """Something the person can put right. Told in one sentence."""
+
+
+def _home() -> Path:
+    return Path(os.environ.get("USERPROFILE") or Path.home())
+
+
+def _run(command, **more):
+    try:
+        return subprocess.run([str(c) for c in command], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              creationflags=NO_WINDOW, **more)
+    except FileNotFoundError:
+        raise Problem(f"{command[0]} was not found on this computer.") from None
+
+
+def _hash(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _copy(source: Path, folder: Path) -> Path:
+    folder.mkdir(exist_ok=True)
+    target = folder / source.name
+    shutil.copy2(source, target)
+    if _hash(source) != _hash(target):
+        raise Problem(f"The copy of {source.name} is not the same as the original. Nothing was finished.")
+    return target
+
+
+def part_of(name: str) -> str:
+    return next((part for part, pattern in PARTS if re.search(pattern, Path(name).stem, re.I)), "")
+
+
+def read_text(path: Path) -> list[str]:
+    raw = path.read_bytes()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16").splitlines()
+    try:
+        return raw.decode("utf-8-sig").splitlines()
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace").splitlines()
+
+
+def listen(catcher: Path, sound: Path, folder: Path, band: bool, tempo, key) -> dict:
+    """What Song Catcher hears: its own folder, kept with the package, and its notes as data."""
+    more = (["--band"] if band else []) + (["--tempo", tempo] if tempo else []) + (["--key", key] if key else [])
+    r = _run(["node", catcher / "tools" / "listen.js", sound, folder, *more])
+    if r.returncode:
+        raise Problem(f"Song Catcher could not hear {sound.name}: {(r.stderr or r.stdout).strip()[-300:]}")
+    return json.loads((folder / "notes.json").read_text(encoding="utf-8"))
+
+
+def time_words(sound: Path, lyrics: Path, folder: Path) -> dict:
+    out = folder / "Timed lyrics.lrc"
+    r = _run([sys.executable, "-m", "lyric_timer", "--audio", sound, "--lyrics", lyrics, "--output", out, "--run", "--json"])
+    told = Path(f"{out}.confidence.json")
+    if r.returncode or not told.exists():
+        raise Problem(f"Lyric Timer could not time the words: {(r.stderr or r.stdout).strip()[-300:]}")
+    return json.loads(told.read_text(encoding="utf-8"))
+
+
+def engrave(catcher: Path, asks: list) -> list:
+    r = _run(["node", Path(__file__).with_name("score.js"), catcher], input=json.dumps(asks))
+    if r.returncode:
+        raise Problem(f"The sheet music could not be made: {r.stderr.strip()[-300:]}")
+    return json.loads(r.stdout)
+
+
+def with_chords(parts: list, rows: list, chords: list) -> tuple[list, int]:
+    """Each printed line with its chords. A line that is sung several times takes them from the singing heard best."""
+    timed = sorted(r["start"] for r in rows if r.get("start") is not None)
+    out, bare = [], 0
+    for part in parts:
+        lines = []
+        for places, text in part["lines"]:
+            sung = [rows[n] for n in places if n < len(rows) and rows[n].get("start") is not None]
+            over = None
+            if chords and sung:
+                row = max(sung, key=lambda r: (not r.get("flagged"), sum(t is not None for t in r.get("word_starts") or [])))
+                after = next((t for t in timed if t > row["start"]), None)
+                until = min((row.get("end") or row["start"]) + 2, after - 0.5 if after is not None else float("inf"))  # or it belongs to the next line
+                over = words.chords_over(text, row, chords, until)
+            bare += over is None
+            lines.append([places, text, over])
+        out.append({**part, "lines": lines})
+    return out, bare
+
+
+def make(a) -> dict:
+    song, lyrics, out = Path(a.song), Path(a.lyrics), Path(a.out)
+    for path in (song, lyrics, *([Path(a.timed)] if a.timed else [])):
+        if not path.is_file():
+            raise Problem(f"No file here: {path}")
+    if "onedrive" in str(out.resolve()).lower():
+        raise Problem("The package never goes into OneDrive. Choose another folder.")
+    if out.exists():
+        raise Problem(f"This folder is already there, and nothing is written over: {out}")
+    making = out.with_name(out.name + " (unfinished)")
+    if making.exists():
+        raise Problem(f"Left from a try that stopped. Move it away first: {making}")
+    catcher = Path(a.song_catcher or os.environ.get("SONG_CATCHER") or _home() / "CodeTests" / "song-catcher-private")
+    if not (catcher / "tools" / "listen.js").is_file():
+        raise Problem(f"Song Catcher was not found in {catcher}. Name its folder with --song-catcher.")
+    stems = []
+    if a.stems:
+        if not Path(a.stems).is_dir():
+            raise Problem(f"No folder here: {a.stems}")
+        stems = sorted(p for p in Path(a.stems).iterdir() if p.suffix.lower() in SOUNDS and p.resolve() != song.resolve())
+    lines = read_text(lyrics)
+    parts = words.sheet(lines)
+    if parts and not parts[0]["mark"] and [words.plain(t) for _, t in parts[0]["lines"]] == [words.plain(a.title)]:
+        parts = parts[1:]  # the title at the top of the lyrics is printed once
+    if not any(p["lines"] for p in parts):
+        raise Problem(f"No lyrics were found in {lyrics.name}.")
+    info = {"title": a.title, "by": a.by, "date": a.date or str(a.year), "foot": f"\u00a9 {a.owner} {a.year}", "notice": a.ai_notice}
+
+    made, missing, check = [], [], []
+    making.mkdir(parents=True)
+    _copy(song, making / "1 Song")
+    made.append("The song, an exact copy")
+    if stems:
+        for s in stems:
+            _copy(s, making / "2 Stems")
+        made.append(f"Stems: {len(stems)}, exact copies")
+    else:
+        missing.append("STEMS. This program cannot split a song. Download them from the service that made the song, and run it again with --stems.")
+    by_part = {part_of(s.name): s for s in reversed(stems)}
+    voice = by_part.get("vocals")
+
+    work = making / "8 Heard by the computer"
+    work.mkdir()
+    whole = listen(catcher, song, work / "Whole song", True, a.tempo, a.key)
+    sung = listen(catcher, voice, work / "Vocals", False, a.tempo, a.key) if voice else whole
+    tempo, key = (a.tempo or sung["tempo"]["bpm"] or whole["tempo"]["bpm"]), (a.key or whole["key"]["name"] or sung["key"]["name"])
+    if not a.tempo:
+        check.append(f"The tempo {round(tempo, 1) if tempo else 'was not found'} is a guess. If it is wrong, every bar line is wrong. Give it with --tempo.")
+    if not a.key:
+        check.append(f"The key {key or 'was not found'} is a guess. Give it with --key.")
+    tempo = tempo or 100
+    chords = whole["chords"] or []
+    if not voice:
+        check.append("There is no vocal stem, so the melody was picked out of the whole song. Expect more wrong notes.")
+
+    rows = []
+    try:
+        rows = (json.loads(Path(a.timed).read_text(encoding="utf-8")) if a.timed else time_words(voice or song, lyrics, work))["lines"]
+        if [(r.get("text") or "").strip() for r in rows] != [x.strip() for x in lines]:
+            rows = []
+            raise Problem("The timed lyrics belong to another lyric file.")
+    except Problem as why:
+        check.append(f"The words have no times, so no chord could be placed. {why}")
+    parts, bare = with_chords(parts, rows, chords)
+
+    def sheet_pair(number, name, tag, chorded):
+        folder = making / f"{number} {name}"
+        folder.mkdir()
+        sheets.write_pdf(folder / f"{a.file_title} ({tag}).pdf", info, parts, chorded)
+        sheets.write_docx(folder / f"{a.file_title} ({tag}).docx", info, parts, chorded)
+    sheet_pair(3, "Lyric sheet", "LYR", False)
+    made.append("Lyric sheet, PDF and Word")
+    total = sum(len(p["lines"]) for p in parts)
+    if bare == total:
+        missing.append("CHORD SHEET. No chord could be placed over a word.")
+    else:
+        sheet_pair(4, "Chord sheet", "CRD", True)
+        made.append("Chord sheet, PDF and Word (DRAFT)")
+        check.append("The chords were heard by the computer. Sevenths and slash chords read as plain chords.")
+        if bare:
+            check.append(f"{bare} of {total} lines on the chord sheet have no chords, because it was not certain when they are sung.")
+    if not all(sheets.readable(x[1]) for p in parts for x in p["lines"]) or not sheets.readable(a.title):
+        check.append("Some letters in the lyrics cannot be shown in the PDFs. The Word files are right.")
+
+    asks, names = [], []
+    playing = [("Vocal melody", sung, True)]
+    for part in ("bass", "lead guitar"):
+        if part in by_part:
+            playing.append((part.capitalize(), listen(catcher, by_part[part], work / part.capitalize(), False, tempo, key), False))
+    for name, heard, main in playing:
+        if heard["notes"]:
+            names.append((name, main))
+            asks.append({"notes": heard["notes"], "title": a.title, "bpm": tempo, "key": key, "beats": a.beats, "chords": [c for c in chords if c["chord"] != "N"]})
+        else:
+            missing.append(f"{name.upper()}{' AND LEAD CHART' if main else ''}. No notes were found.")
+    if asks:
+        midi, paper, chart = (making / n for n in ("5 MIDI", "6 Sheet music", "7 Lead chart"))
+        midi.mkdir(), paper.mkdir()
+        label = f"Tempo {round(tempo)}" + (f", key of {key}" if key else "")
+        said = [(t, w) for r in rows if r.get("start") is not None and r.get("word_starts")
+                for t, w in zip(_word_times(r), re.findall(r"\S+", r["text"])) if t is not None]
+        for (name, main), got in zip(names, engrave(catcher, asks)):
+            got["xml"] = score.add_beams(got["xml"])
+            (midi / f"{a.file_title} - {name}.mid").write_bytes(base64.b64decode(got["midi"]))
+            xml = got["xml"] if name != "Bass" else score.bass_clef(got["xml"], name)
+            (paper / f"{a.file_title} - {name}.musicxml").write_text(xml, encoding="utf-8")
+            score.write_pdf(paper / f"{a.file_title} - {name}.pdf", xml, info, name, label)
+            if main:
+                chart.mkdir()
+                xml, under = score.add_words(got["xml"], got["origin"], tempo, said)
+                (chart / f"{a.file_title} - Lead chart.musicxml").write_text(xml, encoding="utf-8")
+                score.write_pdf(chart / f"{a.file_title} - Lead chart.pdf", xml, info, "Lead chart", label)
+                shutil.copy2(work / ("Vocals" if voice else "Whole song") / "tab.txt", chart / f"{a.file_title} - Guitar tab of the melody.txt")
+                made.append("Lead chart: melody, chords and words, PDF and MusicXML, with guitar tab (DRAFT)")
+                if said and under < len(said):
+                    check.append(f"{len(said) - under} of {len(said)} sung words have no note under them in the lead chart.")
+                if not said:
+                    check.append("The lead chart has no words under the notes.")
+        made.append("MIDI and note-for-note sheet music: " + ", ".join(n.lower() for n, _ in names) + " (DRAFT)")
+        check.append("Notes were heard by the computer and the rhythm is rounded to sixteenth notes. Listen and correct before anyone plays from them.")
+    skipped = [s.name for s in stems if part_of(s.name) not in SINGLE or s != by_part[part_of(s.name)]]
+    if skipped:
+        check.append("Not written down note for note, because a part with several notes at once cannot be heard reliably: " + ", ".join(skipped) + ".")
+    if "lead guitar" not in by_part:
+        missing.append("GUITAR PART, NOTE FOR NOTE. It needs a stem with the lead guitar alone. The chord sheet and the tab of the melody are there.")
+
+    done = not missing
+    page = [f"{a.title}", f"Written By {a.by}", "", "WHAT IS HERE", *(f"- {m}" for m in made), "",
+            "MISSING" if missing else "NOTHING IS MISSING", *(f"- {m}" for m in missing), "",
+            "CHECK BEFORE ANYONE USES IT", *(f"- {c}" for c in check), "",
+            f"Everything marked DRAFT was made by a computer. A person has to listen to it. Made by Song Package Maker {VERSION}.", ""]
+    (making / "READ ME FIRST.txt").write_text("\n".join(page), encoding="utf-8-sig")
+    files = {p.relative_to(making).as_posix(): _hash(p) for p in sorted(making.rglob("*")) if p.is_file()}
+    result = {"made_with": f"Song Package Maker {VERSION}", "title": a.title, "by": a.by, "year": a.year, "complete": done,
+              "made": made, "missing": missing, "check": check, "tempo": tempo, "key": key, "files": files}
+    (work / "package.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    making.rename(out)
+    return {**{k: v for k, v in result.items() if k != "files"}, "folder": str(out.resolve()), "files": len(files) + 1}
+
+
+def _word_times(row):
+    times, n, out = row["word_starts"], 0, []
+    for w in re.findall(r"\S+", row["text"]):
+        size = len(words.plain(w))
+        out.append(next((t for t in times[n:n + size] if t is not None), None))
+        n += size
+    return out
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="song_package", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    m = p.add_subparsers(dest="do", required=True).add_parser("make", help="make the package of one finished song")
+    m.add_argument("--song", required=True, help="the finished song (WAV is best)")
+    m.add_argument("--lyrics", required=True, help="a text file with the words as they are sung, every chorus written out")
+    m.add_argument("--title", required=True, help="the title exactly as Jason wrote it")
+    m.add_argument("--by", required=True, help="the writers, from the Credits Ledger. Never guessed")
+    m.add_argument("--year", required=True, type=int, help="the year after the copyright sign")
+    m.add_argument("--out", required=True, help="the new folder; it must not exist yet")
+    m.add_argument("--stems", help="the folder with the stems that came with the song")
+    m.add_argument("--date", help='the line under the title, like "Circa 1991"; the year if it is left out')
+    m.add_argument("--tempo", type=float, help="beats in a minute, if it is known")
+    m.add_argument("--beats", type=int, choices=(2, 3, 4, 6), default=4, help="beats in a bar: 3 for a waltz (default: 4)")
+    m.add_argument("--key", help='the key, if it is known, like "G major" or "Em"')
+    m.add_argument("--timed", help="a .confidence.json that Lyric Timer already made for this song and these lyrics")
+    m.add_argument("--owner", default="Full Moon Music", help="after the copyright sign (default: Full Moon Music)")
+    m.add_argument("--ai-notice", default=NOTICE, help=f'the small line at the foot (default: "{NOTICE}")')
+    m.add_argument("--song-catcher", help="the folder of Song Catcher's source")
+    m.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+    a.file_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", a.title).strip(" .") or "Song"
+    try:
+        if a.tempo is not None and not 30 <= a.tempo <= 260:
+            raise Problem("--tempo is a number from 30 to 260.")
+        r = make(a)
+    except (Problem, OSError, ValueError, ImportError) as why:
+        print(json.dumps({"error": str(why)}) if a.json else f"STOPPED: {why}", file=sys.stdout if a.json else sys.stderr)
+        return 2
+    if a.json:
+        print(json.dumps(r))
+    else:
+        print("\n".join([f"{'COMPLETE' if r['complete'] else 'NOT COMPLETE'}: {r['folder']}", *(f"  {x}" for x in r["made"]),
+                         *(f"  MISSING: {x}" for x in r["missing"]), *(f"  CHECK: {x}" for x in r["check"])]))
+    return 0 if r["complete"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

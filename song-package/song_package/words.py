@@ -1,0 +1,118 @@
+"""The lyrics as sung, laid out as in Jason's songbooks: a chorus is printed once, and after that only "(Chorus)"."""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+# [Verse 1]  (Chorus)  [Guitar Solo]  Chorus:  (Chorus) x2
+KINDS = "verse|pre-?chorus|chorus|refrain|hook|bridge|break|interlude|instrumental|intro|outro|solo|tag|end"
+_HEAD = re.compile(rf"\s*[\[(]\s*([^\])]*\b(?:{KINDS})\b[^\])]*)[\])]\s*(?:x\s*(\d+))?\s*|\s*((?:{KINDS})(?:\s+\d+)?)\s*:\s*", re.I)
+REPEATS = {"Chorus", "Refrain", "Hook"}
+
+
+def plain(text: str) -> list[str]:
+    """The words of a line as Lyric Timer counts them, so that its time for each word can be used."""
+    flat = unicodedata.normalize("NFKD", (text or "").casefold().replace("’", "'"))
+    return re.findall(r"[^\W_]+", "".join(c for c in flat if not unicodedata.combining(c)).replace("'", ""))
+
+
+def _kind(raw: str) -> str:
+    """The short name that is printed: "Guitar Solo" stays, "Chorus 2 - louder" becomes "Chorus", a verse gets none."""
+    name = re.search(KINDS, raw, re.I).group().lower()
+    if name == "verse":
+        return ""
+    if name.startswith("pre"):
+        return "Pre-Chorus"
+    if name in ("solo", "break"):
+        return " ".join(w.capitalize() for w in re.sub(r"[^A-Za-z ]", " ", raw).split())
+    return name.capitalize()
+
+
+def blocks(lines: list[str]) -> list[dict]:
+    """Verses, choruses and so on, in order: {kind, times, lines: [(number of the line in the file, text)]}."""
+    found, open_ = [], None
+    for n, raw in enumerate(lines):
+        text, head = raw.strip(), _HEAD.fullmatch(raw)
+        if head:
+            open_ = {"kind": _kind(head.group(1) or head.group(3)), "times": int(head.group(2) or 1), "lines": []}
+            found.append(open_)
+        elif not text:
+            if open_ and open_["lines"]:
+                open_ = None
+        elif plain(text):
+            if open_ is None:
+                open_ = {"kind": "", "times": 1, "lines": []}
+                found.append(open_)
+            open_["lines"].append((n, " ".join(text.split())))
+    return [b for b in found if b["lines"] or b["kind"]]
+
+
+def _same(block):
+    return tuple(tuple(plain(text)) for _, text in block["lines"])
+
+
+def sheet(lines: list[str]) -> list[dict]:
+    """What to print: {"mark": "(Chorus) x2"} or {"lines": [[places in the file where this line is sung], text], "mark": ...}."""
+    parts = blocks(lines)
+    counts = {}
+    for b in parts:
+        if b["lines"]:
+            counts[_same(b)] = counts.get(_same(b), 0) + 1
+    out, seen = [], {}
+    for b in parts:
+        key = _same(b)
+        kind = b["kind"] or ("Chorus" if b["lines"] and counts[key] > 1 else "")
+        if b["lines"] and key not in seen:
+            seen[key] = {"mark": f"({kind})" if kind else "", "kind": kind, "times": b["times"],
+                         "lines": [[[n], text] for n, text in b["lines"]]}
+            out.append(seen[key])
+            continue
+        if b["lines"]:  # sung again: print only its name, and remember where
+            kind = seen[key]["kind"] or kind
+            for (places, _), (n, _) in zip(seen[key]["lines"], b["lines"]):
+                places.append(n)
+        last = out[-1] if out else None
+        if last and not last["lines"] and last["kind"] == kind:
+            last["times"] += b["times"]
+        else:
+            out.append({"mark": f"({kind})", "kind": kind, "times": b["times"], "lines": []})
+    for part in out:
+        if part["times"] > 1 and part["mark"]:
+            part["mark"] += f" x{part['times']}"
+    return out
+
+
+def chords_over(text: str, row: dict, chords: list[dict], until: float):
+    """[(letter position, chord)] for one line, or None when the line has no sure time.
+    A chord stands over the word that is sung when it changes. A change after the last word stands behind the line."""
+    if row.get("start") is None:
+        return None
+    words = list(re.finditer(r"\S+", text))
+    starts, n = [], 0
+    times = row.get("word_starts") or []
+    for w in words:
+        size = len(plain(w.group()))
+        starts.append(next((t for t in times[n:n + size] if t is not None), None))
+        n += size
+    if n != len(times):  # no time for each word: only the chord at the start of the line is known
+        starts = [None] * len(words)
+    if words:
+        starts[0] = row["start"] if starts[0] is None else starts[0]
+    known = [(t, w) for t, w in zip(starts, words) if t is not None]
+    first = known[0][0] if known else row["start"]
+    now = [c for c in chords if c["start"] <= first + 0.3]
+    over = {words[0].start(): now[-1]["chord"]} if now and words else {}
+    for c in chords:
+        if not first + 0.3 < c["start"] < until:
+            continue
+        near = min(known, key=lambda k: abs(k[0] - c["start"]))
+        if abs(near[0] - c["start"]) > 0.5:  # between two words: it stands after the one before it
+            before = [k for k in known if k[0] <= c["start"]][-1][1]
+            over[before.end() + (1 if before is words[-1] else 0)] = c["chord"]
+        else:
+            over[near[1].start()] = c["chord"]
+    out = []
+    for at, name in sorted(over.items()):
+        if name != "N" and (not out or out[-1][1] != name):
+            out.append((at, name))
+    return out

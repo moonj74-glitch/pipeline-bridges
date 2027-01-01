@@ -1,0 +1,57 @@
+# Song Package Maker
+
+One finished AI-written song in, every file that belongs with it out. For Jason's rule of December 29, 2026: when he says an
+AI-written song is done, the package comes with it. Only for new AI-written songs, never for his own recordings.
+
+Claude (claude-opus-5-6), January 1, 2027. Version 0.1.0, not yet used on a real song.
+
+## Plain guide
+
+Put the finished song, its stems and a text file with the words in one place, with every chorus written out as it is sung. Run
+the command below. You get a new folder with the song, the stems, the lyric sheet, the chord sheet, MIDI, sheet music and
+the lead chart. Open `READ ME FIRST.txt`: it says what is there, what is missing, and what a person has to check by ear.
+
+```
+py -m song_package make --song "C:\...\Song.wav" --stems "C:\...\Stems" --lyrics "C:\...\Song.txt" ^
+   --title "The Title" --by "Jason Moon" --year 2026 --out "C:\...\The Title - Package"
+```
+
+Add `--tempo 96` and `--key "G major"` when they are known: everything gets better. `--json` prints the answer for a program.
+It ends with 0 when nothing is missing, 1 when something is, 2 when it could not start.
+
+## What comes out
+
+| Folder | What | How it is made |
+|---|---|---|
+| 1 Song, 2 Stems | exact copies, checked | |
+| 3 Lyric sheet | PDF and Word | the layout of Jason's songbooks |
+| 4 Chord sheet | the same, with chords over the words. DRAFT | Song Catcher hears the chords, Lyric Timer says when each word is sung |
+| 5 MIDI | the melody; bass and lead guitar if they have a stem. DRAFT | Song Catcher |
+| 6 Sheet music | the same parts, PDF and MusicXML. DRAFT | Song Catcher, drawn by Verovio |
+| 7 Lead chart | melody, chords and words; guitar tab of the melody. DRAFT | both |
+| 8 Heard by the computer | the raw results, and `package.json` with a fingerprint of every file | |
+
+The songbook layout: title, "Chords" on the chord sheet, the date, "Written By", verses with an empty line between them, a
+chorus printed once and after that only "(Chorus)" or "(Chorus) x2", "(c) Full Moon Music" and the year at the foot. One
+addition: the AI notice under it.
+
+## What it does not do
+
+- It does not split a song. Stems come with the song, or from a separator.
+- It never guesses who wrote a song, or the year. They are typed in, from the Credits Ledger.
+- A line that Lyric Timer is not sure about gets no chords, and the page says how many lines that is.
+- Chords read as plain major and minor. A part that plays several notes at once (keys, strummed guitar) is not written down
+  note for note. The rhythm is rounded to sixteenth notes. Bars have four beats unless `--beats 3` (a waltz) says otherwise.
+- The PDFs show Western letters only. The Word files show all.
+
+## Needs
+
+Python 3.11 or newer with `reportlab`, `python-docx` and `verovio` (all free, all allowed for commercial use); Node and FFmpeg;
+Song Catcher's source (`--song-catcher`, or the setting `SONG_CATCHER`, or `CodeTests\song-catcher-private`); and Lyric Timer
+from branch `claude/20270101-repeated-words`, the first version that gives a time for each word.
+
+## Tests
+
+`py -m pytest -q`. A made-up song with made-up words and sounds made with numbers goes the whole road: the right chords must
+stand over the right words, and every sung word must stand under the right note. Lyric Timer's answer is made up there, so
+the tests need no speech model. No real song has been used.
