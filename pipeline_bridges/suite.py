@@ -57,6 +57,7 @@ TOOLS = {
                       {"--dry-run", "--usage", "--check"}),
     "manuscript-review": (ROOT / "manuscript-review-bot", "manuscript_review_bot", "whole-manuscript reviews",
                           {"init", "status", "usage", "--dry-run"}),
+    "songs-page": (ROOT / "pipeline-bridges" / "one-page", "show", "songs, videos, sales and what is next on one page", None),
     "health": (HOME / "CodeTests" / "health-page", "health_page", "an Apple Health export to one page, on this PC only", None),
     "dispatch-desk": (ROOT / "pipeline-bridges", "dispatch_desk", "one prompt to several AI reviewers", None),
     "local-studio": (HOME / "Creative Tools" / "AAA Local Studio 02" / "Phone", "studio_client.py",

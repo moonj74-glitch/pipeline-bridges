@@ -23,6 +23,7 @@ from . import suite
 
 RESULTS = suite.HOME / "Documents" / "Jason's Tools Results"
 SHARED = suite.HOME / "Dropbox" / "AAA - Music Videos" / "AI TESTS"
+SONGS = suite.HOME / "Documents" / "Jason's Songs Page"
 PLAUD = suite.HOME / "Plaud Recordings"
 EFFECTS = ["reverb", "eq warmer", "eq brighter", "eq clearer voice", "compressor", "loudness-maximizer", "gate", "delay", "chorus", "flanger", "phaser", "tremolo",
            "vibrato", "drive", "bass-enhancer", "harmonic-maximizer", "sonic-maximizer"]
@@ -103,6 +104,8 @@ TOOLS = [
         dict(tool="archive-index", title="Catalog old papers", does="The free check lists the papers and the cost.", go=["--dry-run"], paid=[]),
     ]),
     ("MUSIC BUSINESS", [
+        dict(tool="songs-page", title="My songs, videos and sales", does="One page: what needs you, new videos and their views, sales, what is next. It reads YouTube first.",
+             go=[str(SHARED / "19 Master Tracking" / "One Page - Data.json"), str(SONGS), "--channel", "UCQMBiMfV985B-wdi9WZorxw"], saves=str(SONGS)),
         dict(tool="pitch-kit", title="Licensing one-sheets", does="Draft one-sheets from your lyrics. Drafts only, nothing is sent.",
              fields=[("lyrics", "The folder of lyrics", "folder", "")],
              go=["build", "--folder", "{lyrics}", "--out", "{out}", "--dry-run"], paid=["build", "--folder", "{lyrics}", "--out", "{out}"]),
