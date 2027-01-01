@@ -82,6 +82,15 @@ def listen(catcher: Path, sound: Path, folder: Path, band: bool, tempo, key) -> 
     return json.loads((folder / "notes.json").read_text(encoding="utf-8"))
 
 
+def mixed(sounds: list, out: Path) -> Path:
+    """Several stems as one sound, only to listen to."""
+    r = _run([os.environ.get("FFMPEG") or "ffmpeg", "-v", "error", "-nostdin", *(x for s in sounds for x in ("-i", s)), "-filter_complex",
+              "".join(f"[{n}:a:0]" for n in range(len(sounds))) + f"amix=inputs={len(sounds)}:duration=longest[out]", "-map", "[out]", "-ar", "44100", "-ac", "2", out])
+    if r.returncode:
+        raise Problem(f"The stems could not be put together: {r.stderr.strip()[-300:]}")
+    return out
+
+
 def time_words(sound: Path, lyrics: Path, folder: Path) -> dict:
     out = folder / "Timed lyrics.lrc"
     # Lyric Timer may live with the speech program and its own Python; the launcher says where.
@@ -189,9 +198,17 @@ def build(a, making: Path) -> dict:
 
     work = making / "8 Heard by the computer"
     work.mkdir()
-    whole = listen(catcher, song, work / "Whole song", True, a.tempo, a.key)
+    # A loud voice is easily taken for a part of the chord. With stems the chords are heard in the band alone.
+    band = [s for s in stems if part_of(s.name) not in ("vocals", "backing vocals", "drums")]
+    if voice and any(part_of(s.name) != "bass" for s in band):
+        together = mixed(band, work / "band.wav")
+        whole = listen(catcher, together, work / "Band without the voice", True, a.tempo, a.key)
+        together.unlink()
+    else:
+        whole = listen(catcher, song, work / "Whole song", True, a.tempo, a.key)
+        check.append("The chords were heard with the voice in the sound, so some of them may be notes of the tune. With all stems they are heard better.")
     sung = listen(catcher, voice, work / "Vocals", False, a.tempo, a.key) if voice else whole
-    key = a.key or whole["key"]["name"] or sung["key"]["name"]
+    key = a.key or sung["key"]["name"] or whole["key"]["name"]
     chords = whole["chords"] or []
     grid, why = beat.find(song, [c["start"] for c in chords if c["chord"] != "N"], a.beats, a.tempo, a.bar_one)
     guess, grid = grid, None if why else grid
@@ -225,8 +242,8 @@ def build(a, making: Path) -> dict:
         if [(r.get("text") or "").strip() for r in rows] != [x.strip() for x in lines]:
             rows = []
             raise Problem("The timed lyrics belong to another lyric file.")
-    except Problem as why:
-        check.append(f"The words have no times, so no chord could be placed. {why}")
+    except Problem as problem:
+        check.append(f"The words have no times, so no chord could be placed. {problem}")
     parts, bare = with_chords(parts, rows, chords)
 
     def sheet_pair(number, name, tag, chorded):

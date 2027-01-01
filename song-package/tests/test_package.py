@@ -254,6 +254,15 @@ def test_without_clear_bars_there_is_no_sheet_music_but_everything_else(song, tm
     assert (tmp_path / "P" / "4 Chord sheet" / "Lantern Hill (CRD).pdf").exists()
 
 
+def test_no_times_and_no_clear_bars_at_once(song, tmp_path, monkeypatch, capsys):
+    def no(*a):
+        raise cli.Problem("Lyric Timer is not here.")
+    monkeypatch.setattr(cli, "time_words", no)
+    assert cli.main(ask(song, tmp_path / "P", "--beats", "3", timed=False)) == 1
+    said = capsys.readouterr().out
+    assert "Lyric Timer is not here." in said and "does not tell clearly where a bar begins" in said
+
+
 def test_midi_keeps_the_times_of_the_recording(tmp_path):
     """Also when the tempo moves. The page counts beats; the MIDI has to run along with the song."""
     notes = [{"midi": 60 + n, "start": s, "end": s + .2} for n, s in enumerate((.5, 1.0, 1.7, 2.6))]

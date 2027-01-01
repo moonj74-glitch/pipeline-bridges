@@ -40,6 +40,8 @@ addition: the AI notice under it.
 - It does not split a song. Stems come with the song, or from a separator.
 - It never guesses who wrote a song, or the year. They are typed in, from the Credits Ledger.
 - A line that Lyric Timer is not sure about gets no chords, and the page says how many lines that is.
+- With stems the chords are heard in the band alone (all stems but the voices and the drums). Without them a loud voice can
+  put notes of the tune into the chords.
 - Chords read as plain major and minor. A part that plays several notes at once (keys, strummed guitar) is not written down
   note for note. The rhythm is rounded to sixteenth notes. Bars have four beats unless `--beats 3` (a waltz) says otherwise.
 - **Bar lines.** The beat is heard in the whole song and followed through it, also when the band speeds up or slows down. A
