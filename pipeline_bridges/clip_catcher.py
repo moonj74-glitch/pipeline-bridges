@@ -30,6 +30,7 @@ from . import paths
 
 CLIPS = {".mp4", ".mov", ".webm"}
 RECORD = "CLIP CATCHER - Record.txt"
+MISSED = "the same clip is already there, but this record did not have it"
 SETTLED = 10  # seconds without a change before a download counts as finished
 BOXES = {b"ftyp", b"mdat", b"moov", b"free", b"skip", b"wide", b"uuid"}  # what an mp4 or mov can begin with
 
@@ -157,31 +158,32 @@ def one_pass(lists: Path, downloads: Path, run: bool, record: str | None = None)
                 broken.add(p)
     fitting = {target: [p for p, sizes in clips if sizes & wanted and p.suffix.lower() == target.suffix.lower()]
                for target, wanted in rows.items()}
-    done = []
+    done, said = [], (record or "").casefold()
     for target, fits in fitting.items():
+        place = f"{target.parent.relative_to(videos_root())} | {target.name}"  # two songs may both have a shot.mp4
         if len(rows[target]) > 1:
-            problems.append(f"{target.name}: the lists give it more than one size")
+            problems.append(f"{place}: the lists give it more than one size")
             continue
         if not fits:
             continue  # not here yet
         if target.exists():
             if not any(target.stat().st_size == p.stat().st_size and paths.sha256(target) == paths.sha256(p) for p in fits):
-                problems.append(f"{target.name}: this name is already used by another file; nothing was copied")
-            elif record is not None and f" | {target.name} | " not in record and f" | {target.name}: " not in record:
-                problems.append(f"{target.name}: the same clip is already there, but this record did not have it")
+                problems.append(f"{place}: this name is already used by another file; nothing was copied")
+            elif record is not None and not any(x.casefold() in said for x in (f"| COPIED | {place} | from ", f"| LOOK | {place}: {MISSED}\n")):
+                problems.append(f"{place}: {MISSED}")
         elif any(set(fits) & set(other) for name, other in fitting.items() if name != target):
-            problems.append(f"{target.name}: a download fits this line and another one, so a person must choose")
+            problems.append(f"{place}: a download fits this line and another one, so a person must choose")
         elif len(fits) > 1 and len({paths.sha256(p) for p in fits}) > 1:
-            problems.append(f"{target.name}: {len(fits)} different downloads have this size, so a person must choose")
+            problems.append(f"{place}: {len(fits)} different downloads have this size, so a person must choose")
         elif broken & set(fits):
-            problems.append(f"{target.name}: the download is not a whole video; get it again")
+            problems.append(f"{place}: the download is not a whole video; get it again")
         else:
             try:
                 check = copy(fits[0], target) if run else ""
-                done.append(f"{target.parent.relative_to(videos_root())} | {target.name} | from {fits[0].name}"
+                done.append(f"{place} | from {fits[0].name}"
                             + (f" | SHA-256 {check}" if run else ""))
             except OSError as exc:
-                problems.append(f"{target.name}: not copied: {exc}")
+                problems.append(f"{place}: not copied: {exc}")
     return done, problems, [p for p, _ in clips if not any(p in fits for fits in fitting.values())]
 
 

@@ -149,3 +149,27 @@ def test_links_to_somewhere_else_are_not_followed(pc, monkeypatch):
     with pytest.raises(SystemExit):
         pc.go("--run")
     assert not list(pc.cut.iterdir())
+
+
+def test_the_record_tells_two_songs_with_the_same_clip_name_apart(pc):
+    """Found by GPT: a copy for one song hid a missing entry for another."""
+    body = pc.clip("one.mp4", b"abc").read_bytes()
+    pc.order("3 | shot.mp4")
+    assert pc.go("--run") == 0
+    other = pc.cut.parents[1] / "B Song" / "03 Cut"
+    other.mkdir(parents=True)
+    (other / "shot.mp4").write_bytes(body)  # copied, but stopped before it was written down
+    pc.order("3 | shot.mp4", to=other)
+    assert pc.go("--run") == 1 and clip_catcher.MISSED in pc.record() and "B Song" in pc.record().splitlines()[-1]
+    assert pc.go("--run") == 0 and pc.record().count(clip_catcher.MISSED) == 1  # said once
+    pc.order("3 | shot.mp4")
+    assert pc.go("--run") == 0  # the first song was written down
+
+
+def test_an_older_question_about_a_clip_is_not_taken_for_its_copy(pc):
+    pc.clip("one.mp4", b"abc")
+    pc.clip("two.mp4", b"xyz")
+    pc.order("3 | shot.mp4")
+    assert pc.go("--run") == 1 and "a person must choose" in pc.record()
+    (pc.cut / "shot.mp4").write_bytes(b"abc")
+    assert pc.go("--run") == 1 and clip_catcher.MISSED in pc.record()
