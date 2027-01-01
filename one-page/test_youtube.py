@@ -59,6 +59,21 @@ class YouTube(unittest.TestCase):
         old = {"links": {"https://youtu.be/slow": {"open": True, "day": "2030-01-01"}}}
         self.assertEqual(youtube.read(DATA, old, CH, "2030-01-02", web(5))["links"]["https://youtu.be/slow"], {"open": True, "day": "2030-01-01"})
 
+    def test_one_step_with_and_without_internet(self):
+        import show
+        from test_build import GOOD
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(show.webbrowser, "open") as opened:
+            data, folder = os.path.join(t, "d.json"), os.path.join(t, "My page")
+            with open(data, "w", encoding="utf-8") as f:
+                json.dump(GOOD, f)
+            for get, words in ((mock.Mock(side_effect=urllib.error.URLError("no")), "What needs you"), (web(7), "read by itself"), (mock.Mock(side_effect=urllib.error.URLError("no")), "read by itself")):
+                with mock.patch.object(youtube.read, "__defaults__", (get,)):
+                    self.assertEqual(show.main([data, folder, "--channel", CH]), 0)
+                with open(os.path.join(folder, "Songs, videos and sales.html"), encoding="utf-8") as f:
+                    self.assertIn(words, f.read())
+            self.assertEqual(opened.call_count, 3)
+            self.assertTrue(opened.call_args[0][0].startswith("file:"))
+
     def test_no_internet_leaves_the_old_file(self):
         with tempfile.TemporaryDirectory() as t:
             data, out = os.path.join(t, "d.json"), os.path.join(t, "y.json")

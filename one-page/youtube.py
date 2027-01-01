@@ -104,7 +104,7 @@ def main(argv):
         json.dump(new, f, ensure_ascii=False, indent=1)
     os.replace(a.out + ".new", a.out)
     shut = sum(v["open"] is False for v in new["links"].values())
-    print("%d videos, %d links checked, %d do not open.%s" % (len(new["videos"]), len(new["links"]), shut,
+    print("%d videos, %d links checked, %d could not be shown.%s" % (len(new["videos"]), len(new["links"]), shut,
           " Not read: " + ", ".join(new["missed"]) + "." if new["missed"] else ""))
     return 0
 
