@@ -26,6 +26,8 @@ NOTICE = "Made with the help of AI."
 PARTS = [("instrumental", r"instrumental|karaoke|no[ _-]*voca|without[ _-]*(the[ _-]*)?(voca|voice)|minus[ _-]*one"), ("backing vocals", r"back(ing|up)?[ _-]*(vocal|vox)|harmon(y|ies)|choir"), ("vocals", r"vocal|vox|voice|sing"),
          ("bass", r"^(?!.*(drum|percussion|kick|snare)).*bass(?!oon)"), ("drums", r"drum|percussion|kick|snare"), ("lead guitar", r"lead[ _-]*guitar|guitar[ _-]*lead|guitar[ _-]*solo|^\W*(lead[ _-]*)?solo\W*$")]
 SINGLE = ("vocals", "bass", "lead guitar")
+AND = re.compile(r"\s*(?:[&+,/]|(?<![a-z])(?:and|plus|with|n)(?![a-z]))\s*", re.I)
+OTHERS = re.compile(r"guitar|lead|rhythm|keys|keyboard|piano|organ|synth|strings|horn|brass|sax|flute|fiddle|violin|cello|banjo|mandolin|harmonica|ukulele|pad|bells", re.I)
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -63,10 +65,21 @@ def part_of(name: str, title: str = "") -> str:
     """The title is left out first: "The Singer (Bass)" is a bass, and the words in brackets count before the others."""
     name = re.sub(rf"(?<!\w){re.escape(title)}(?!\w)", " ", Path(name).stem, flags=re.I) if title else Path(name).stem
     for said in [*re.findall(r"[(\[]([^)\]]*)[)\]]", name)[::-1], name]:
-        part = next((part for part, pattern in PARTS if re.search(pattern, said, re.I)), "")
+        part = _one_part(said)
+        if part == "instrumental":
+            return part
+        # "Vocals and Bass" is two parts in one file: a copy of it goes along, but nobody can write it down note for note.
+        named = [_one_part(piece) or ("other" if OTHERS.search(piece) else "") for piece in AND.split(said)]
+        named = {name for name in named if name}
+        if len(named) > 1:
+            return "several with voice" if named & {"vocals", "backing vocals"} else "drums and bass" if named == {"drums", "bass"} else "several"
         if part:
             return part
     return ""
+
+
+def _one_part(said: str) -> str:
+    return next((part for part, pattern in PARTS if re.search(pattern, said, re.I)), "")
 
 
 def read_text(path: Path) -> list[str]:
@@ -210,8 +223,8 @@ def build(a, making: Path) -> dict:
     work = making / "8 Heard by the computer"
     work.mkdir()
     # A loud voice is easily taken for a part of the chord. So the chords are heard in the band alone, when there is such a sound.
-    band = [s for s in stems if kind(s) not in ("instrumental", "vocals", "backing vocals", "drums")]
-    if not any(kind(s) != "bass" for s in band):
+    band = [s for s in stems if kind(s) not in ("instrumental", "vocals", "backing vocals", "drums", "several with voice")]
+    if not any(kind(s) not in ("bass", "drums and bass") for s in band):
         band = [by_part["instrumental"]] if "instrumental" in by_part else []
     size = len(beat.hear(song))
     uneven = [s.name for s in band if abs(len(beat.hear(s)) - size) > 2 * beat.RATE]
@@ -254,8 +267,14 @@ def build(a, making: Path) -> dict:
     if grid and grid["odd"]:
         told = ", ".join(map(clock, grid["odd"]))
         check.append(f"Look at {told}. A bar there came out one beat longer or shorter. The computer may have lost a beat, or the song really does that.")
+    moves = (whole.get("key") or {}).get("half_steps_by_quarter")
+    if moves:
+        check.append("The song seems to change key. Half steps away from the start, quarter by quarter: " + ", ".join(map(str, moves)) + ". The sheet music keeps the first key all the way through.")
     if not a.key:
         check.append(f"The key {key or 'was not found'} is a guess. Give it with --key.")
+    both = [s.name for s in stems if kind(s).startswith("several") or kind(s) == "drums and bass"]
+    if both:
+        check.append("More than one part is in the same file, so it was not written down note for note: " + ", ".join(both) + ".")
     if not voice:
         check.append("There is no vocal stem, so the melody was picked out of the whole song. Expect more wrong notes.")
 
@@ -320,6 +339,7 @@ def build(a, making: Path) -> dict:
             missing.append(f"SHEET MUSIC AND LEAD CHART. They need bar lines, and {why}. Wrong bar lines are worse than none. "
                            + (by_ear(guess, a.beats, True) if guess else "Listen for the second where a bar begins and run it again with --bar-one."))
     skipped = [s.name for s in stems if kind(s) != "instrumental" and kind(s) not in SINGLE or s != by_part[kind(s)]]
+    skipped = [name for name in skipped if name not in both]
     if skipped:
         check.append("Not written down note for note, because a part with several notes at once cannot be heard reliably: " + ", ".join(skipped) + ".")
     if "lead guitar" not in by_part:

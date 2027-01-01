@@ -55,3 +55,18 @@ def test_first_explicit_verse_is_not_title_metadata(package):
     out = package("[Verse 1]\nFog\n[Chorus]\nTin rain")
     doc = Document(next((out / "3 Lyric sheet").glob("*.docx")))
     assert [p.text for p in doc.paragraphs].count("Fog") == 2  # title and sung verse
+
+
+def test_a_file_with_voice_and_bass_is_not_used_as_the_voice_or_the_band(package, tmp_path, monkeypatch):
+    stems = tmp_path / "stems"
+    stems.mkdir()
+    (stems / "Vocals and Bass.wav").write_bytes((tmp_path / "fog.wav").read_bytes())
+    asked, build = [], cli.build
+
+    def listen(catcher, sound, *rest):
+        asked.append(sound.name)
+        return {"notes": [], "chords": [], "key": {"name": "C", "half_steps_by_quarter": [0, 2, 2, 2]}}
+    monkeypatch.setattr(cli, "listen", listen)
+    monkeypatch.setattr(cli, "build", lambda args, making: build(SimpleNamespace(**{**vars(args), "stems": stems}), making))
+    page = (package("Tin rain") / "READ ME FIRST.txt").read_text(encoding="utf-8-sig")
+    assert asked == ["fog.wav"] and "More than one part is in the same file" in page and "0, 2, 2, 2" in page

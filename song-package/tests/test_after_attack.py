@@ -39,3 +39,13 @@ def test_chords_go_with_their_words_to_the_next_line():
     body = list(sheets._wrapped([("chords", text, [(0, "G"), (len(text) - 6, "D")])], 10))
     assert len(body) > 1 and " ".join(r[1] for r in body) == text
     assert body[0][2] == [(0, "G")] and body[-1][1][body[-1][2][-1][0]:] == "cinder"
+
+
+@pytest.mark.parametrize("name, part", [("Vocals and Bass.wav", "several with voice"), ("Lead Guitar + Bass.wav", "several"), ("Drums & Bass.wav", "drums and bass"),
+                                        ("Fog - Vocals_and_Keys.wav", "several with voice"), ("Lead and Bass Guitar.wav", "several"), ("Fog (Piano, Bass).wav", "several"),
+                                        ("Drums and Percussion.wav", "drums"), ("Bass Vocals.wav", "vocals"), ("Bass Drum.wav", "drums"), ("Lead Guitar.wav", "lead guitar"),
+                                        ("Lead and Backing Vocals.wav", "several with voice"), ("Instrumental (no vocals and drums).wav", "instrumental"),
+                                        ("Sand and Sea - Bass.wav", "bass"), ("Band.wav", ""), ("Synth and Strings.wav", "")])
+def test_two_parts_in_one_file(name, part):
+    """Found by GPT, January 1, 2027: "Vocals and Bass.wav" was taken for the voice alone."""
+    assert part_of(name, "Fog") == part
