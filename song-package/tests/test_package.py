@@ -263,6 +263,32 @@ def test_no_times_and_no_clear_bars_at_once(song, tmp_path, monkeypatch, capsys)
     assert "Lyric Timer is not here." in said and "does not tell clearly where a bar begins" in said
 
 
+@pytest.mark.parametrize("name, part", [("The Singer (Bass).wav", "bass"), ("The Singer (Vocals).wav", "vocals"), ("The Singer (Instrumental - The Wolf).wav", "instrumental"),
+                                        ("The Singer - Backing Vocals.wav", "backing vocals"), ("The Singer no vocals.mp3", "instrumental"), ("The Singer (Keys).wav", ""), ("drums.wav", "drums")])
+def test_what_is_in_a_stem(name, part):
+    assert cli.part_of(name, "The Singer") == part
+
+
+def test_an_instrumental_alone_is_enough_for_the_chords(song, tmp_path, capsys):
+    folder = tmp_path / "s"
+    folder.mkdir()
+    shutil.copy2(song[1] / "Lantern Hill (Keys).wav", folder / "Lantern Hill (Instrumental).wav")
+    cli.main([*ask(song, tmp_path / "P", "--tempo", "90", stems=False), "--stems", str(folder)])
+    said = capsys.readouterr().out
+    assert "without the voice: Lantern Hill (Instrumental).wav" in said and "no vocal stem" in said and "Lead chart" in said
+    assert {p.name for p in (tmp_path / "P" / "8 Heard by the computer").iterdir()} >= {"Whole song", "Band without the voice"}
+
+
+def test_stems_of_another_length_are_not_trusted_for_the_chords(song, tmp_path, capsys):
+    folder = tmp_path / "s"
+    shutil.copytree(song[1], folder)
+    with cli.beat.wave.open(str(song[1] / "Lantern Hill (Keys).wav")) as r, cli.beat.wave.open(str(folder / "Lantern Hill (Keys).wav"), "wb") as w:
+        w.setparams(r.getparams())
+        w.writeframes(r.readframes(20 * 44100))
+    cli.main([*ask(song, tmp_path / "P", "--tempo", "90", stems=False), "--stems", str(folder)])
+    assert "not as long as the song: Lantern Hill (Keys).wav" in capsys.readouterr().out
+
+
 def test_midi_keeps_the_times_of_the_recording(tmp_path):
     """Also when the tempo moves. The page counts beats; the MIDI has to run along with the song."""
     notes = [{"midi": 60 + n, "start": s, "end": s + .2} for n, s in enumerate((.5, 1.0, 1.7, 2.6))]

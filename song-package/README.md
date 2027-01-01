@@ -40,8 +40,9 @@ addition: the AI notice under it.
 - It does not split a song. Stems come with the song, or from a separator.
 - It never guesses who wrote a song, or the year. They are typed in, from the Credits Ledger.
 - A line that Lyric Timer is not sure about gets no chords, and the page says how many lines that is.
-- With stems the chords are heard in the band alone (all stems but the voices and the drums). Without them a loud voice can
-  put notes of the tune into the chords.
+- With stems the chords are heard in the band alone (all stems but the voices and the drums), or else in a file that is
+  called Instrumental. Without them a loud voice can put notes of the tune into the chords. In a real song with a known
+  chart 138 of 192 half bars were right from the stems, and 122 from the whole song.
 - Chords read as plain major and minor. A part that plays several notes at once (keys, strummed guitar) is not written down
   note for note. The rhythm is rounded to sixteenth notes. Bars have four beats unless `--beats 3` (a waltz) says otherwise.
 - **Bar lines.** The beat is heard in the whole song and followed through it, also when the band speeds up or slows down. A
@@ -54,7 +55,8 @@ addition: the AI notice under it.
   says where. In 240 made-up band songs that it was not set
   on, the bars were right in 144, right but for a stretch that the page names as uncertain in 4, left out in 89 (60 songs were
   made to be unclear) and wrong in 3. In those 3, and in 94 others, only the chord changes told where a bar begins;
-  the page says so when that is the case. Of twelve real songs it gave bars for 5, and nobody has checked those by ear yet,
+  the page says so when that is the case. When it says nothing that is no proof: in a real song with known bars the
+  drums and the bass pointed to beat 3. Of twelve real songs it gave bars for 5, and nobody has checked those by ear yet,
   so look before anyone plays. About
   one song in six was read at double speed.
 - The PDFs show Western letters only. The Word files show all.

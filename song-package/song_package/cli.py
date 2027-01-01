@@ -23,7 +23,7 @@ NEEDS = {"numpy": "numpy", "reportlab": "reportlab", "docx": "python-docx", "ver
 SOUNDS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aif", ".aiff"}
 NOTICE = "Made with the help of AI."
 # What is in a stem, by its file name. Only a part that plays one note at a time can be written down note for note.
-PARTS = [("backing vocals", r"back(ing|up)?[ _-]*(vocal|vox)|harmon(y|ies)|choir"), ("vocals", r"vocal|vox|voice|sing"),
+PARTS = [("instrumental", r"instrumental|karaoke|no[ _-]*voca|without[ _-]*(the[ _-]*)?(voca|voice)|minus[ _-]*one"), ("backing vocals", r"back(ing|up)?[ _-]*(vocal|vox)|harmon(y|ies)|choir"), ("vocals", r"vocal|vox|voice|sing"),
          ("bass", r"bass(?!oon)"), ("drums", r"drum|percussion|kick|snare"), ("lead guitar", r"lead[ _-]*guitar|guitar[ _-]*lead|solo")]
 SINGLE = ("vocals", "bass", "lead guitar")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -59,8 +59,14 @@ def _copy(source: Path, folder: Path) -> Path:
     return target
 
 
-def part_of(name: str) -> str:
-    return next((part for part, pattern in PARTS if re.search(pattern, Path(name).stem, re.I)), "")
+def part_of(name: str, title: str = "") -> str:
+    """The title is left out first: "The Singer (Bass)" is a bass, and the words in brackets count before the others."""
+    name = re.sub(re.escape(title), " ", Path(name).stem, flags=re.I) if title else Path(name).stem
+    for said in [*re.findall(r"[(\[]([^)\]]*)[)\]]", name)[::-1], name]:
+        part = next((part for part, pattern in PARTS if re.search(pattern, said, re.I)), "")
+        if part:
+            return part
+    return ""
 
 
 def read_text(path: Path) -> list[str]:
@@ -193,21 +199,31 @@ def build(a, making: Path) -> dict:
         made.append(f"Stems: {len(stems)}, exact copies")
     else:
         missing.append("STEMS. This program cannot split a song. Download them from the service that made the song, and run it again with --stems.")
-    by_part = {part_of(s.name): s for s in reversed(stems)}
+    def kind(s):
+        return part_of(s.name, a.title)
+    by_part = {kind(s): s for s in reversed(stems)}
     voice = by_part.get("vocals")
 
     work = making / "8 Heard by the computer"
     work.mkdir()
-    # A loud voice is easily taken for a part of the chord. With stems the chords are heard in the band alone.
-    band = [s for s in stems if part_of(s.name) not in ("vocals", "backing vocals", "drums")]
-    if voice and any(part_of(s.name) != "bass" for s in band):
+    # A loud voice is easily taken for a part of the chord. So the chords are heard in the band alone, when there is such a sound.
+    band = [s for s in stems if kind(s) not in ("instrumental", "vocals", "backing vocals", "drums")]
+    if not any(kind(s) != "bass" for s in band):
+        band = [by_part["instrumental"]] if "instrumental" in by_part else []
+    size = len(beat.hear(song))
+    uneven = [s.name for s in band if abs(len(beat.hear(s)) - size) > 2 * beat.RATE]
+    alone = bool(band) and not uneven
+    heard = None if voice and alone else listen(catcher, song, work / "Whole song", True, a.tempo, a.key)
+    if alone:
         together = mixed(band, work / "band.wav")
         whole = listen(catcher, together, work / "Band without the voice", True, a.tempo, a.key)
         together.unlink()
+        check.append("The chords were heard in the band without the voice: " + ", ".join(s.name for s in band) + ". If a part of the band is not in these files, its chords are missing.")
     else:
-        whole = listen(catcher, song, work / "Whole song", True, a.tempo, a.key)
-        check.append("The chords were heard with the voice in the sound, so some of them may be notes of the tune. With all stems they are heard better.")
-    sung = listen(catcher, voice, work / "Vocals", False, a.tempo, a.key) if voice else whole
+        whole = heard
+        check.append("The chords were heard with the voice in the sound, so some of them may be notes of the tune."
+                     + (f" The stems were not used for that, because they are not as long as the song: {', '.join(uneven)}." if uneven else " With all stems, or an instrumental version, they are heard better."))
+    sung = listen(catcher, voice, work / "Vocals", False, a.tempo, a.key) if voice else heard
     key = a.key or sung["key"]["name"] or whole["key"]["name"]
     chords = whole["chords"] or []
     grid, why = beat.find(song, [c["start"] for c in chords if c["chord"] != "N"], a.beats, a.tempo, a.bar_one)
@@ -293,7 +309,7 @@ def build(a, making: Path) -> dict:
         else:
             missing.append(f"SHEET MUSIC AND LEAD CHART. They need bar lines, and {why}. Wrong bar lines are worse than none. "
                            + (by_ear(guess, a.beats, True) if guess else "Listen for the second where a bar begins and run it again with --bar-one."))
-    skipped = [s.name for s in stems if part_of(s.name) not in SINGLE or s != by_part[part_of(s.name)]]
+    skipped = [s.name for s in stems if kind(s) != "instrumental" and kind(s) not in SINGLE or s != by_part[kind(s)]]
     if skipped:
         check.append("Not written down note for note, because a part with several notes at once cannot be heard reliably: " + ", ".join(skipped) + ".")
     if "lead guitar" not in by_part:

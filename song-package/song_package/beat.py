@@ -205,7 +205,8 @@ def find(path, changes, count=4, tempo=None, bar_one=None):
     pos, won, sure, weak = _first(beats, sound, low, high, changes, count, bar_one)
     # Chosen on made-up songs of three and a half minutes, see the tests.
     why = f"the song does not tell clearly where a bar begins (clear in {won:.0%} of it)" if bar_one is None and (won < .8 or sure < 4) else ""
-    # The same again without the named chords. On 240 made-up songs no bar lines were wrong where both agreed, 3 of 97 where not.
+    # The same again without the named chords. Less than .7 is a warning. More is no proof: in one real song with known bars
+    # the drums and the bass alone pointed to beat 3 (Claude Code PC seat, 2027-01-01).
     alone = pos if bar_one is not None else _first(beats, sound, low, high, [], count)[0]
     agree = float((alone[pos == 0] == 0).mean())
     odd = [float(beats[i]) for i in range(1, len(pos)) if pos[i] != (pos[i - 1] + 1) % count]
