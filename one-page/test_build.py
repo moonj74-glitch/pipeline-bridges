@@ -88,11 +88,11 @@ class Page(unittest.TestCase):
     def test_youtube_on_the_page(self):
         link = "https://youtu.be/abcdefghijk"
         self.d["songs"][0]["places"]["YouTube"]["links"] = {"Open": link}
-        y = {"read": "2030-01-09", "links": {link: {"open": False, "day": "2030-01-09"}}, "videos": [
-            {"id": "a", "title": "New <one>", "published": "2030-01-08", "kind": "short", "days": {"2030-01-08": 3, "2030-01-09": 10}},
+        y = {"read": "2030-01-09", "links": {link: {"open": False, "day": "2030-01-03"}}, "videos": [
+            {"id": "a", "title": "New <one> {{COUNT}}", "published": "2030-01-08", "kind": "short", "days": {"2030-01-08": 3, "2030-01-09": 10}},
             {"id": "b", "title": "Old one", "published": "2020-01-01", "days": {"2030-01-09": 999}}]}
         p = build.build(self.d, y, build.dt.date(2030, 1, 9))
-        for words in ("New &lt;one&gt;", "+7 since January 8", "no longer open", "Paper &lt;Boat&gt;: 1", "by hand on January 2, 7 days ago", "Nobody has filled this in yet"):
+        for words in ("New &lt;one&gt; {{COUNT}}", "+7 since January 8", "could not be shown on January 3", "Paper &lt;Boat&gt;: 1, checked January 3", "by hand on January 2, 7 days ago", "Nobody has filled this in yet"):
             self.assertIn(words, p)
         self.assertNotIn("Old one", p)
         self.assertNotIn("still to come", p)

@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import youtube  # noqa: E402
 
 CH = "UC" + "x" * 22
+A, B, C = "a" * 11, "b" * 11, "c" * 11
 DATA = {"songs": [{"name": "Tin Kettle", "places": {"YouTube": {"links": {n: "https://youtu.be/" + n for n in ("good", "gone", "slow")}}}}]}
 
 
@@ -21,7 +22,7 @@ def xml(*videos):
 
 def web(views, down=()):
     def get(url):
-        for start, text in (("UULF", xml(("a", "Boat &amp; Oar", views))), ("UUSH", xml(("b", "Short", 1))), ("UULP", xml(("a", "Boat &amp; Oar", views), ("c", "Old", 50)))):
+        for start, text in (("UULF", xml((A, "Boat &amp; Oar", views))), ("UUSH", xml((B, "Short", 1))), ("UULP", xml((A, "Boat &amp; Oar", views), (C, "Old", 50)))):
             if start in url:
                 if start in down:
                     raise urllib.error.URLError("no")
@@ -39,11 +40,20 @@ class YouTube(unittest.TestCase):
         one = youtube.read(DATA, {}, CH, "2030-01-01", web(5))
         two = youtube.read(DATA, json.loads(json.dumps(one)), CH, "2030-01-02", web(9, down=("UUSH",)))
         v = {x["id"]: x for x in two["videos"]}
-        self.assertEqual(v["a"]["days"], {"2030-01-01": 5, "2030-01-02": 9})
-        self.assertEqual((v["a"]["title"], v["a"]["kind"]), ("Boat & Oar", "video"))
-        self.assertEqual(v["b"]["days"], {"2030-01-01": 1})  # not read: the old number keeps its old day
+        self.assertEqual(v[A]["days"], {"2030-01-01": 5, "2030-01-02": 9})
+        self.assertEqual((v[A]["title"], v[A]["kind"]), ("Boat & Oar", "video"))
+        self.assertEqual(v[B]["days"], {"2030-01-01": 1})  # not read: the old number keeps its old day
         self.assertEqual(two["missed"], ["short"])
         self.assertEqual([two["links"]["https://youtu.be/" + n]["open"] for n in ("good", "gone", "slow")], [True, False, None])
+
+    def test_a_broken_entry_never_replaces_a_good_one(self):
+        good = xml((A, "Boat", 5))
+        for bad in (xml((A, "Boat", 9)).replace(b"2030-01-01T", b"not-a-date"), xml((A, "Boat", "many")), xml((A, "", 9)), xml(("", "Boat", 9)), xml((A, "Boat", -1)), b"<html/>", b"<feed"):
+            one = youtube.read({"songs": []}, {}, CH, "2030-01-01", lambda u: good)
+            self.assertIsNone(youtube.read({"songs": []}, one, CH, "2030-01-02", lambda u: bad))
+            mixed = youtube.read({"songs": []}, one, CH, "2030-01-02", lambda u: bad if "UULF" in u else xml((C, "Old", 50)))
+            self.assertEqual({v["id"]: v["days"] for v in mixed["videos"]}, {A: {"2030-01-01": 5}, C: {"2030-01-02": 50}})
+            self.assertIn("video", mixed["missed"])
 
     def test_no_answer_keeps_what_was_known(self):
         old = {"links": {"https://youtu.be/slow": {"open": True, "day": "2030-01-01"}}}

@@ -3,7 +3,7 @@
     python youtube.py DATA.json YOUTUBE.json --channel UC...
 
 YouTube's public feeds give the views of the newest 15 videos, the newest 15 Shorts and the
-15 most watched. Its public link check tells whether each YouTube link in DATA.json still opens.
+15 most watched. Its public link check tells whether each YouTube link in DATA.json can still be shown; a "no" can also mean that only embedding is off.
 Each number is kept with its day. What cannot be read keeps its old number and its old day.
 """
 import argparse
@@ -31,9 +31,13 @@ def feed(text):
     out = []
     for x in ET.fromstring(text).findall("a:entry", NS):
         views = x.find(".//m:statistics", NS)
-        if views is not None and views.get("views", "").isdigit():
-            out.append({"id": x.findtext("y:videoId", "", NS), "title": x.findtext("a:title", "", NS),
-                        "published": x.findtext("a:published", "", NS)[:10], "views": int(views.get("views"))})
+        try:  # an entry that is not whole is left out, so it can never replace a good one
+            new = {"id": x.findtext("y:videoId", "", NS), "title": x.findtext("a:title", "", NS).strip(),
+                   "published": dt.date.fromisoformat(x.findtext("a:published", "", NS)[:10]).isoformat(), "views": int(views.get("views"))}
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if re.fullmatch(r"[\w-]{11}", new["id"]) and new["title"] and new["views"] >= 0:
+            out.append(new)
     return out
 
 

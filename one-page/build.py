@@ -10,6 +10,7 @@ YOUTUBE.json is made by youtube.py. Without it the page has the hand-filled numb
 import datetime as dt
 import html
 import json
+import re
 import sys
 
 STATES = ("up", "missing", "not checked")
@@ -83,7 +84,7 @@ def number(n):
         format(n["value"], ","), e(n["what"]), e(n["source"]), e(n["when"]))
 
 
-def song(s, places, shut=()):
+def song(s, places, shut):
     marks, rows, up, open_ = [], [], 0, []
     for p in places:
         v = s["places"][p]
@@ -92,7 +93,7 @@ def song(s, places, shut=()):
         if v["state"] == "missing":
             open_.append(p)
         marks.append('<i class="%s"></i>' % cls)
-        what = " ".join(link(u, w + (" (no longer opens)" if u in shut else "")) for w, u in v["links"].items()) if v["state"] == "up" else (
+        what = " ".join(link(u, w + (" (could not be shown on %s)" % shut[u] if u in shut else "")) for w, u in v["links"].items()) if v["state"] == "up" else (
             "Not up yet" if v["state"] == "missing" else "Not checked yet")
         rows.append('<div class="place %s"><span>%s</span><span>%s</span></div>' % (cls, e(p), what))
     nums = "".join(number(n) for n in s.get("numbers", [])) or '<p class="quiet">No plays or views read for this one yet.</p>'
@@ -129,14 +130,14 @@ def tube(y, today):
         for k, n in v["days"].items():
             day(k), count(n, v["title"])
     new = sorted((v for v in y["videos"] if (today - day(v["published"])).days <= 30), key=lambda v: v["published"], reverse=True)
-    shut = {u for u, x in y["links"].items() if x["open"] is False}
+    shut = {u: show_day(day(x["day"])) for u, x in y["links"].items() if x["open"] is False}
     return "".join(map(row, new)), len(new), shut
 
 
 def build(d, y=None, today=None):
     check(d)
     filled, today = day(d["as_of"]), today or day(d["as_of"])
-    fresh, fresh_n, shut = tube(y, today) if y else ("", 0, set())
+    fresh, fresh_n, shut = tube(y, today) if y else ("", 0, {})
     places, songs = d["places"], sorted(d["songs"], key=lambda s: s["name"].lower())
     cover = []
     for p in places:
@@ -150,13 +151,14 @@ def build(d, y=None, today=None):
     coming.sort(key=lambda x: x["date"])
     sale = max(d["sales"], key=lambda x: x["date"]) if d["sales"] else None
 
-    broken = ["%s: %d" % (s["name"], n) for s in songs for n in [sum(u in shut for u in s["places"].get("YouTube", {}).get("links", {}).values())] if n]
+    broken = ["%s: %d, checked %s" % (s["name"], len(x), ", ".join(sorted(set(x)))) for s in songs
+              for x in [[shut[u] for u in s["places"].get("YouTube", {}).get("links", {}).values() if u in shut]] if x]
     needs = d.get("needs")
     glance = ['<div class="card first"><h3>What needs you</h3>%s</div>' % (
         "<ul>%s</ul>" % "".join("<li>%s</li>" % e(x) for x in needs) if needs else '<p class="quiet">%s</p>' % ("Nobody has filled this in yet." if needs is None else "Nothing right now."))]
     if y:
         glance.append('<div class="card"><h3>YouTube, read by itself on %s</h3><p class="big">%d <small>or more new in the last 30 days</small></p>%s</div>' % (
-            e(show_day(day(y["read"]))), fresh_n, '<p class="quiet">Links here that no longer open. Claude fixes these, not you: %s.</p>' % e(", ".join(broken)) if broken else ""))
+            e(show_day(day(y["read"]))), fresh_n, '<p class="quiet">Links YouTube would not show: %s. Claude looks at each one first; you do not have to.</p>' % e(", ".join(broken)) if broken else ""))
     if (today - filled).days > 2:
         glance.append('<div class="card"><p class="quiet">Everything else on this page was filled in by hand on %s, %d days ago.</p></div>' % (
             e(show_day(filled)), (today - filled).days))
@@ -193,10 +195,7 @@ def build(d, y=None, today=None):
         "WAITING": "".join("<li>%s</li>" % e(x) for x in d["waiting"]), "NEXT_NOTE": e(d.get("next_note", "")),
         "DOWN": down, "FRESH": '<h3 class="gap">New on YouTube, last 30 days, with views</h3><ul class="list">%s</ul>' % fresh if fresh else "", "COUNT": str(len(songs)),
     }
-    page = PAGE
-    for k, v in put.items():
-        page = page.replace("{{%s}}" % k, v)
-    return page
+    return re.sub(r"{{([A-Z_]+)}}", lambda m: put[m.group(1)], PAGE)
 
 
 PAGE = """<!DOCTYPE html>
