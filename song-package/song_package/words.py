@@ -7,7 +7,18 @@ import unicodedata
 # [Verse 1]  (Chorus)  [Guitar Solo]  Chorus:  (Chorus) x2
 KINDS = "verse|pre-?chorus|chorus|refrain|hook|bridge|break|interlude|instrumental|intro|outro|solo|tag|end"
 _HEAD = re.compile(rf"\s*[\[(]\s*([^\])]*\b(?:{KINDS})\b[^\])]*)[\])]\s*(?:x\s*(\d+))?\s*|\s*((?:{KINDS})(?:\s+\d+)?)\s*:\s*", re.I)
-REPEATS = {"Chorus", "Refrain", "Hook"}
+REPEATS = {"Chorus", "Refrain", "Hook"}  # other names for one thing
+_SUNG = re.compile(r"\b(i|i'm|you|we|he|she|it|they|me|my|your|our|his|her|their|the|a|an|this|that|no|never|don't|to|of|in|on)\b", re.I)
+
+
+def _heading(raw: str):
+    """Is this line the name of a part? In round brackets it may be something that is sung, like "(we never end)"."""
+    head = _HEAD.fullmatch(raw)
+    if head and head.group(1) and raw.strip().startswith("("):
+        before, after = re.split(KINDS, head.group(1), maxsplit=1, flags=re.I)
+        if _SUNG.search(before.replace("’", "'")) or len(before.split()) > 3 or not re.fullmatch(r"\s*(\d+|x\s*\d+|[A-Z])?\s*([-:,.].*)?", after):
+            return None
+    return head
 
 
 def plain(text: str) -> list[str]:
@@ -32,23 +43,24 @@ def blocks(lines: list[str]) -> list[dict]:
     """Verses, choruses and so on, in order: {kind, times, lines: [(number of the line in the file, text)]}."""
     found, open_ = [], None
     for n, raw in enumerate(lines):
-        text, head = raw.strip(), _HEAD.fullmatch(raw)
+        text, head = raw.strip(), _heading(raw)
         if head:
-            open_ = {"kind": _kind(head.group(1) or head.group(3)), "times": int(head.group(2) or 1), "lines": []}
+            open_ = {"kind": _kind(head.group(1) or head.group(3)), "times": int(head.group(2) or 1), "lines": [], "named": True}
             found.append(open_)
         elif not text:
             if open_ and open_["lines"]:
                 open_ = None
         elif plain(text):
             if open_ is None:
-                open_ = {"kind": "", "times": 1, "lines": []}
+                open_ = {"kind": "", "times": 1, "lines": [], "named": False}
                 found.append(open_)
             open_["lines"].append((n, " ".join(text.split())))
     return [b for b in found if b["lines"] or b["kind"]]
 
 
 def _same(block):
-    return tuple(tuple(plain(text)) for _, text in block["lines"])
+    """Letter for letter, so that "papa" and "papá" are two words. Capitals and punctuation do not matter."""
+    return tuple(tuple(re.findall(r"\w+", unicodedata.normalize("NFC", text.casefold().replace("’", "'")).replace("'", ""))) for _, text in block["lines"])
 
 
 def sheet(lines: list[str]) -> list[dict]:
@@ -62,10 +74,12 @@ def sheet(lines: list[str]) -> list[dict]:
     for b in parts:
         key = _same(b)
         kind = b["kind"] or ("Chorus" if b["lines"] and counts[key] > 1 else "")
-        if b["lines"] and key not in seen:
-            seen[key] = {"mark": f"({kind})" if kind else "", "kind": kind, "times": b["times"],
-                         "lines": [[[n], text] for n, text in b["lines"]]}
-            out.append(seen[key])
+        other = key in seen and b["kind"] and seen[key]["kind"] and b["kind"] != seen[key]["kind"] and not {b["kind"], seen[key]["kind"]} <= REPEATS
+        if b["lines"] and (key not in seen or other):  # an outro with the words of the chorus is still the outro
+            part = {"mark": f"({kind})" if kind else "", "kind": kind, "times": b["times"],
+                    "lines": [[[n], text] for n, text in b["lines"]], "named": b["named"]}
+            seen.setdefault(key, part)
+            out.append(part)
             continue
         if b["lines"]:  # sung again: print only its name, and remember where
             kind = seen[key]["kind"] or kind
@@ -100,10 +114,13 @@ def chords_over(text: str, row: dict, chords: list[dict], until: float):
         starts[0] = row["start"] if starts[0] is None else starts[0]
     known = [(t, w) for t, w in zip(starts, words) if t is not None]
     first = known[0][0] if known else row["start"]
-    now = [c for c in chords if c["start"] <= first + 0.3]
+    def leads(c):  # heard by the time the line begins, and not the change that comes with its second word
+        late = c["start"] - first
+        return late <= 0 or late <= 0.3 and all(late <= abs(c["start"] - t) for t, _ in known[1:])
+    now = [c for c in chords if leads(c)]
     over = {words[0].start(): now[-1]["chord"]} if now and words else {}
     for c in chords:
-        if not first + 0.3 < c["start"] < until:
+        if leads(c) or not c["start"] < until:
             continue
         near = min(known, key=lambda k: abs(k[0] - c["start"]))
         if abs(near[0] - c["start"]) > 0.5:  # between two words: it stands after the one before it

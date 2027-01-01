@@ -31,6 +31,27 @@ def _spots(text, over, size):
     return spots
 
 
+def _reach(row, size):
+    """How far to the right this row goes."""
+    end = stringWidth(row[1], PLAIN, size)
+    return max([end] + [x + stringWidth(name, BOLD, size) for x, name in _spots(row[1], row[2], size)]) if row[0] == "chords" else end
+
+
+def _wrapped(body, size):
+    """A line that is too long for the page goes on below, and its chords go with their words."""
+    for row in body:
+        while row[0] in ("text", "chords") and _reach(row, size) > WIDE - 2 * SIDE:
+            text = row[1]
+            cuts = [i for i, c in enumerate(text) if c == " " and 0 < i < len(text) - 1]
+            parts = {i: (row[0], text[:i], *([[(at, n) for at, n in row[2] if at <= i]] if row[0] == "chords" else [])) for i in cuts}
+            cut = max((i for i in cuts if _reach(parts[i], size) <= WIDE - 2 * SIDE), default=None)
+            if cut is None:
+                break
+            yield parts[cut]
+            row = (row[0], text[cut + 1:], *([[(at - cut - 1, n) for at, n in row[2] if at > cut]] if row[0] == "chords" else []))
+        yield row
+
+
 def rows(song: dict, parts: list, chords: bool) -> list:
     """("text", line) or ("chords", line, [(letter, chord)]) or ("gap",), top to bottom."""
     out = [("title", song["title"])]
@@ -55,10 +76,11 @@ def _height(row, size):
 def write_pdf(path, song, parts, chords):
     body = rows(song, parts, chords)
     room = HIGH - TOP - FOOT - 20
-    widest = lambda size: max((stringWidth(r[1], PLAIN, size) for r in body if len(r) > 1), default=0)
+    widest = lambda size: max((_reach(r, size) for r in body if r[0] in ("text", "chords")), default=0)
     size = next((s / 2 for s in range(24, 19, -1) if sum(_height(r, s / 2) for r in body) <= room and widest(s / 2) <= WIDE - 2 * SIDE), None)
     if size is None:  # it does not fit one page at a size that can be read on a music stand: use the normal size and more pages
         size = next((s / 2 for s in range(24, 19, -1) if widest(s / 2) <= WIDE - 2 * SIDE), 10)
+    body = list(_wrapped(body, size))
     page = Canvas(str(path), pagesize=letter)
     page.setTitle(song["title"] + (" - Chords" if chords else " - Lyrics"))
     page.setAuthor(song["by"])
@@ -82,7 +104,7 @@ def write_pdf(path, song, parts, chords):
                 continue
         y -= need
         if row[0] == "title":
-            page.setFont(BOLD, 16)
+            page.setFont(BOLD, min(16, 16 * (WIDE - 2 * SIDE) / max(1, stringWidth(row[1], BOLD, 16))))
             page.drawString(SIDE, y + 6, row[1])
         elif row[0] == "text":
             page.setFont(PLAIN, size)
@@ -118,7 +140,7 @@ def write_docx(path, song, parts, chords):
             r.font.size = Pt(size)
         p.paragraph_format.keep_with_next = follows
         return p
-    for row in rows(song, parts, chords):
+    for row in _wrapped(rows(song, parts, chords), 12) if chords else rows(song, parts, chords):
         if row[0] == "title":
             line(row[1], True, 16)
         elif row[0] == "gap":

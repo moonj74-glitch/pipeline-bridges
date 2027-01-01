@@ -191,7 +191,7 @@ def bars(path, changes, count=4, tempo=None, bar_one=None):
 
 def find(path, changes, count=4, tempo=None, bar_one=None):
     """{"beats": times, "at": their places on the page, "odd" and "weak": where to look, "agree": how many bar
-    lines stay when the named chords are left out, "tempo": in the middle} and "". When it is not clear where a bar
+    lines stay when the named chords are left out, "opens_on": the beat of the first sound, "tempo": in the middle} and "". When it is not clear where a bar
     begins, the best guess and why it is not clear; None when there is no beat at all.
     bar_one: a time in seconds, or several, where the person hears a bar begin. Then nothing has to be guessed."""
     x = hear(path)
@@ -210,7 +210,9 @@ def find(path, changes, count=4, tempo=None, bar_one=None):
     alone = pos if bar_one is not None else _first(beats, sound, low, high, [], count)[0]
     agree = float((alone[pos == 0] == 0).mean())
     odd = [float(beats[i]) for i in range(1, len(pos)) if pos[i] != (pos[i - 1] + 1) % count]
-    return {"beats": beats, "pos": pos, "at": _page(pos, count), "odd": odd, "weak": [] if bar_one is not None else weak, "agree": agree, "tempo": float(60 / np.median(np.diff(beats)))}, why
+    heard = np.array([every[max(0, int((b - .05) * FPS)):int((b + .07) * FPS) + 1].max(initial=0) for b in beats])
+    opens = int(pos[np.argmax(heard > .25 * np.median(heard[heard > 0]))]) + 1 if (heard > 0).any() else 1
+    return {"beats": beats, "pos": pos, "opens_on": opens, "at": _page(pos, count), "odd": odd, "weak": [] if bar_one is not None else weak, "agree": agree, "tempo": float(60 / np.median(np.diff(beats)))}, why
 
 
 def place(grid, t):

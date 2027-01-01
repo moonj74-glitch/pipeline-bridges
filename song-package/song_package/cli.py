@@ -24,7 +24,7 @@ SOUNDS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aif", ".aiff"}
 NOTICE = "Made with the help of AI."
 # What is in a stem, by its file name. Only a part that plays one note at a time can be written down note for note.
 PARTS = [("instrumental", r"instrumental|karaoke|no[ _-]*voca|without[ _-]*(the[ _-]*)?(voca|voice)|minus[ _-]*one"), ("backing vocals", r"back(ing|up)?[ _-]*(vocal|vox)|harmon(y|ies)|choir"), ("vocals", r"vocal|vox|voice|sing"),
-         ("bass", r"bass(?!oon)"), ("drums", r"drum|percussion|kick|snare"), ("lead guitar", r"lead[ _-]*guitar|guitar[ _-]*lead|solo")]
+         ("bass", r"^(?!.*(drum|percussion|kick|snare)).*bass(?!oon)"), ("drums", r"drum|percussion|kick|snare"), ("lead guitar", r"lead[ _-]*guitar|guitar[ _-]*lead|guitar[ _-]*solo|^\W*(lead[ _-]*)?solo\W*$")]
 SINGLE = ("vocals", "bass", "lead guitar")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -61,7 +61,7 @@ def _copy(source: Path, folder: Path) -> Path:
 
 def part_of(name: str, title: str = "") -> str:
     """The title is left out first: "The Singer (Bass)" is a bass, and the words in brackets count before the others."""
-    name = re.sub(re.escape(title), " ", Path(name).stem, flags=re.I) if title else Path(name).stem
+    name = re.sub(rf"(?<!\w){re.escape(title)}(?!\w)", " ", Path(name).stem, flags=re.I) if title else Path(name).stem
     for said in [*re.findall(r"[(\[]([^)\]]*)[)\]]", name)[::-1], name]:
         part = next((part for part, pattern in PARTS if re.search(pattern, said, re.I)), "")
         if part:
@@ -123,7 +123,7 @@ def with_chords(parts: list, rows: list, chords: list) -> tuple[list, int]:
     timed = sorted(r["start"] for r in rows if r.get("start") is not None)
     out, bare = [], 0
     for part in parts:
-        lines = []
+        lines, unsure = [], []
         for places, text in part["lines"]:
             sung = [rows[n] for n in places if n < len(rows) and rows[n].get("start") is not None]
             over = None
@@ -132,9 +132,11 @@ def with_chords(parts: list, rows: list, chords: list) -> tuple[list, int]:
                 after = next((t for t in timed if t > row["start"]), None)
                 until = min((row.get("end") or row["start"]) + 2, after - 0.5 if after is not None else float("inf"))  # or it belongs to the next line
                 over = words.chords_over(text, row, chords, until)
-            bare += over is None
+            bare += not over
+            if over and row.get("flagged"):
+                unsure.append(text)
             lines.append([places, text, over])
-        out.append({**part, "lines": lines})
+        out.append({**part, "lines": lines, "unsure": unsure})
     return out, bare
 
 
@@ -152,11 +154,11 @@ def make(a) -> dict:
     """Builds in a folder called "(unfinished)". If it stops halfway, that folder goes away, so the next try can start."""
     ready()
     making = Path(a.out).with_name(Path(a.out).name + " (unfinished)")
-    was_there = making.exists()
+    a.started = False
     try:
         return build(a, making)
     except BaseException:
-        if not was_there:  # only what this try made itself: copies and drafts
+        if a.started:  # only what this try made itself: copies and drafts. Another try may be using the same name
             shutil.rmtree(making, ignore_errors=True)
         raise
 
@@ -183,7 +185,7 @@ def build(a, making: Path) -> dict:
         stems = sorted(p for p in Path(a.stems).iterdir() if p.suffix.lower() in SOUNDS and p.resolve() != song.resolve())
     lines = read_text(lyrics)
     parts = words.sheet(lines)
-    if parts and not parts[0]["mark"] and [words.plain(t) for _, t in parts[0]["lines"]] == [words.plain(a.title)]:
+    if parts and not parts[0]["mark"] and not parts[0].get("named") and [words.plain(t) for _, t in parts[0]["lines"]] == [words.plain(a.title)]:
         parts = parts[1:]  # the title at the top of the lyrics is printed once
     if not any(p["lines"] for p in parts):
         raise Problem(f"No lyrics were found in {lyrics.name}.")
@@ -191,6 +193,7 @@ def build(a, making: Path) -> dict:
 
     made, missing, check = [], [], []
     making.mkdir(parents=True)
+    a.started = True
     _copy(song, making / "1 Song")
     made.append("The song, an exact copy")
     if stems:
@@ -232,12 +235,16 @@ def build(a, making: Path) -> dict:
     if guess:
         beat.count_aloud(song, guess, work / COUNTED)
         made.append("The song with every beat counted, to hear whether the bar lines are right")
+    else:
+        missing.append(f"THE SONG WITH THE BEAT COUNTED. No beat was found: {why}.")
     if grid and not a.tempo:
         check.append(f"The tempo, about {round(tempo)}, was measured from the sound. It may be half or double.")
     if grid and a.bar_one is None:
         check.append("The bar lines were found by the computer. " + by_ear(guess, a.beats))
     if grid and grid["agree"] < .7:
         check.append("Only the chord changes say where a bar begins here. The drums and the bass alone point to another beat, so listen to the first bars before you trust the bar lines.")
+    if grid and a.bar_one is None and grid["opens_on"] != 1:
+        check.append(f"By this count the first sound of the song falls on beat {grid['opens_on']}, not on 1. That is right for a song with a pickup. If the song begins with a full bar or a count-in, the bar lines are wrong: listen first.")
     def clock(t):
         return f"{int(t // 60)}:{int(t % 60):02d}"
     if grid and a.bar_one is not None:
@@ -277,7 +284,10 @@ def build(a, making: Path) -> dict:
         made.append("Chord sheet, PDF and Word (DRAFT)")
         check.append("The chords were heard by the computer. Sevenths and slash chords read as plain chords.")
         if bare:
-            check.append(f"{bare} of {total} lines on the chord sheet have no chords, because it was not certain when they are sung.")
+            check.append(f"{bare} of {total} lines on the chord sheet have no chords: it was not certain when they are sung, or no chord was heard there.")
+        unsure = [text for part in parts for text in part["unsure"]]
+        if unsure:
+            check.append(f"Look at the chords over these {len(unsure)} lines first, because it is not quite certain when they are sung: " + "; ".join(unsure) + ".")
     if not all(sheets.readable(x[1]) for p in parts for x in p["lines"]) or not sheets.readable(a.title):
         check.append("Some letters in the lyrics cannot be shown in the PDFs. The Word files are right.")
 
@@ -313,7 +323,8 @@ def build(a, making: Path) -> dict:
     if skipped:
         check.append("Not written down note for note, because a part with several notes at once cannot be heard reliably: " + ", ".join(skipped) + ".")
     if "lead guitar" not in by_part:
-        missing.append("GUITAR PART, NOTE FOR NOTE. It needs a stem with the lead guitar alone. The chord sheet and the tab of the melody are there.")
+        there = [name for name, folder in (("the chord sheet", "4 Chord sheet"), ("the tab of the melody", "5 MIDI and guitar tab")) if (making / folder).exists()]
+        missing.append("GUITAR PART, NOTE FOR NOTE. It needs a stem with the lead guitar alone." + (f" There is {' and '.join(there)}." if there else ""))
 
     done = not missing
     page = [f"{a.title}", f"Written By {a.by}", "", "WHAT IS HERE", *(f"- {m}" for m in made), "",
@@ -358,6 +369,8 @@ def draw(a, making, info, names, drawn, rows, grid, label, made, check):
     paper.mkdir()
     said = [(float(beat.place(grid, t)) * 60 / EVEN, w) for r in rows if r.get("start") is not None and r.get("word_starts")
             for t, w in zip(_word_times(r), re.findall(r"\S+", r["text"])) if t is not None]
+    sung = sum(len([w for w in r["text"].split() if words.plain(w)]) for r in rows if r.get("start") is not None and r.get("word_starts"))
+    late = [r["text"] for r in rows if words.plain(r.get("text") or "") and not words._heading(r["text"]) and not (r.get("start") is not None and r.get("word_starts"))]
     for (name, main), got in zip(names, drawn):
         plain_page = score.add_beams(got["xml"].replace(f"at {EVEN} BPM", f"at about {round(grid['tempo'])} BPM"))
         xml = plain_page if name != "Bass" else score.bass_clef(plain_page, name)
@@ -369,8 +382,10 @@ def draw(a, making, info, names, drawn, rows, grid, label, made, check):
             (chart / f"{a.file_title} - Lead chart.musicxml").write_text(score.tempo_mark(xml, grid["tempo"]), encoding="utf-8")
             score.write_pdf(chart / f"{a.file_title} - Lead chart.pdf", xml, info, "Lead chart", label)
             made.append("Lead chart: melody, chords and words, PDF and MusicXML (DRAFT)")
-            if said and under < len(said):
-                check.append(f"{len(said) - under} of {len(said)} sung words have no note under them in the lead chart.")
+            if said and under < sung:
+                check.append(f"{sung - under} of {sung} sung words have no note above them in the lead chart.")
+            if said and late:
+                check.append(f"{len(late)} lines of the lyrics have no time for their words, so they are not in the lead chart.")
             if not said:
                 check.append("The lead chart has no words under the notes.")
     made.append("Note-for-note sheet music: " + ", ".join(n.lower() for n, _ in names) + ", PDF and MusicXML (DRAFT)")
@@ -410,6 +425,8 @@ def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
     a.file_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", a.title).strip(" .") or "Song"
+    if re.match(r"(con|prn|aux|nul|com\d|lpt\d)\s*(\.|$)", a.file_title, re.I):  # names Windows keeps for itself
+        a.file_title = "_" + a.file_title
     try:
         if a.tempo is not None and not 30 <= a.tempo <= 260:
             raise Problem("--tempo is a number from 30 to 260.")

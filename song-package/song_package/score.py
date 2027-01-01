@@ -15,9 +15,15 @@ def _tree(xml: str):
     return ET.fromstring(xml.split("?>", 1)[1].split("dtd\">", 1)[1] if "<!DOCTYPE" in xml else xml)
 
 
+def _quarter(root) -> int:
+    """How many counts of this page make a quarter note. Song Catcher always uses 4."""
+    return int(root.findtext(".//divisions") or 4)
+
+
 def add_words(xml: str, origin: float, bpm: float, words: list[tuple[float, str]], near: float = 0.4):
     """Each sung word goes under the note that starts closest to it. Returns (sheet music, how many words found a note)."""
-    root, step = _tree(xml), 60 / bpm / 4
+    root = _tree(xml)
+    step = 60 / bpm / _quarter(root)
     spots, t = [], 0
     for note in root.iter("note"):
         if note.find("pitch") is not None and not any(x.get("type") == "stop" for x in note.findall("tie")):
@@ -61,6 +67,7 @@ SIGNS = {"\uea64": "b", "\uea66": "#", "\u266d": "b", "\u266f": "#"}  # a flat a
 def add_beams(xml: str) -> str:
     """Joins the short notes inside one beat, as printed music does. Song Catcher leaves each with its own flag."""
     root = _tree(xml)
+    quarter = _quarter(root)
     for bar in root.iter("measure"):
         t, group, beat = 0, [], None
 
@@ -73,11 +80,11 @@ def add_beams(xml: str) -> str:
             group.clear()
         for note in bar.iter("note"):
             short = note.find("pitch") is not None and note.findtext("type") in ("eighth", "16th")
-            if not short or t // 4 != beat:
+            if not short or t // quarter != beat:
                 close()
             if short:
                 group.append(note)
-            beat = t // 4
+            beat = t // quarter
             t += int(note.findtext("duration"))
         close()
     return _DOC + ET.tostring(root, encoding="unicode") + "\n"
