@@ -87,5 +87,5 @@ def test_the_song_package_finds_lyric_timer_on_its_own_python():
     """It starts Lyric Timer itself, which needs the speech program's folder. Claude (claude-opus-5-6), 2027-01-01."""
     argv, env = suite.command("song-package", ["make"])
     assert argv[1:] == ["-m", "song_package", "make"]
-    assert env["LYRIC_TIMER_PATH"].split(os.pathsep) == [str(suite.TOOLS["lyric-timer"][0]), str(suite.SPEECH)]
+    assert env["LYRIC_TIMER_PATH"] == os.pathsep.join([str(suite.TOOLS["lyric-timer"][0]), str(suite.SPEECH)])
     assert env["SONG_CATCHER"]
