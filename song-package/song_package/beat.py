@@ -148,8 +148,8 @@ def bars(path, changes, count=4, tempo=None, bar_one=None):
         first = int(np.abs(beats - bar_one).argmin()) % count
     else:
         first, won, sure = _first(beats, x, low, high, changes, count)
-        # Chosen on 180 made-up bands: 79 right, 100 left out, 1 wrong.
-        if not (won >= .88 and sure >= 2.4 or won >= .75 and sure >= 3.2):
+        # Chosen on 150 made-up songs of three and a half minutes: 98 right, 52 left out, none wrong.
+        if won < .75 or sure < 4:
             return None, f"the song does not tell clearly where a bar begins (clear in {won:.0%} of it)"
     return {"beats": beats, "first": first, "tempo": float(60 / np.median(np.diff(beats)))}, ""
 

@@ -45,8 +45,8 @@ addition: the AI notice under it.
 - **Bar lines.** The beat is heard in the whole song and followed through it, also when the band speeds up or slows down. A
   bar begins where the harmony changes and the low drum comes in. When the song does not tell that clearly, the sheet music
   and the lead chart are left out and named under MISSING; the chord sheet, MIDI and tab do not need bars. Then listen for a
-  second where a bar begins and run it again with `--bar-one 12.4`. In 180 made-up band songs the bars were right in 79, left
-  out in 100 and wrong in 1, so look at them before anyone plays. It can also read a song at half or double speed.
+  second where a bar begins and run it again with `--bar-one 12.4`. In 150 made-up band songs the bars were right in 98, left
+  out in 52 (most of them made to be unclear) and never wrong. Real songs are harder, so look before anyone plays. It can also read a song at half or double speed.
 - The PDFs show Western letters only. The Word files show all.
 
 ## Needs

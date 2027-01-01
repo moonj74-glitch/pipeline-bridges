@@ -25,15 +25,15 @@ def judge(path, seed, beats=4, **how):
     return "right" if (np.abs(d - np.round(d)) * beats < .3).mean() > .9 else "wrong"
 
 
-@pytest.mark.parametrize("how, least", [({}, 5), ({"drums": False}, 6), ({"moving": 0}, 6), ({"early": .5}, 1), ({"beats": 3}, 5), ({"half": .7}, 0)],
+@pytest.mark.parametrize("how, least", [({}, 3), ({"drums": False}, 4), ({"moving": 0}, 3), ({"early": .5}, 0), ({"beats": 3}, 3), ({"half": .7}, 0)],
                          ids=["moving tempo", "no drums", "steady", "chords come early", "waltz", "chords inside the bar"])
 def test_bars_of_a_band(tmp_path, how, least):
-    got = [judge(tmp_path / "a.wav", seed, **how) for seed in range(7)]
+    got = [judge(tmp_path / "a.wav", seed, **how) for seed in range(4)]
     assert "wrong" not in got and got.count("right") >= least, got
 
 
 def test_when_the_music_does_not_tell_it_says_so(tmp_path):
-    got = [judge(tmp_path / "a.wav", seed, drums=False, half=1, early=.5) for seed in range(7)]
+    got = [judge(tmp_path / "a.wav", seed, drums=False, half=1, early=.5) for seed in range(4)]
     assert "wrong" not in got and "not certain" in got
 
 

@@ -12,7 +12,7 @@ def note(midi, seconds, parts=(1, .5, .3, .2), fade=2.5):
     return sum(a * np.sin(2 * np.pi * hz * (n + 1) * t) for n, a in enumerate(parts)) * np.exp(-t * fade) * np.minimum(1, t / .005)
 
 
-def play(path, seed, moving=.06, drums=True, half=.2, early=.1, beats=4, seconds=90):
+def play(path, seed, moving=.06, drums=True, half=.2, early=.1, beats=4, seconds=210):
     """Writes the song. Returns (the time of every beat, the time of every chord change, the tempo in the middle).
     moving: how much the tempo drifts. half: how often a chord changes inside a bar. early: how often half a beat too soon."""
     r = np.random.default_rng(seed)
