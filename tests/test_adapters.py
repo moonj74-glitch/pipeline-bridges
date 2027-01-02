@@ -172,8 +172,12 @@ def test_shotlist_dry_run_supplies_later_estimate(song):
 def test_animator_local_run_verifies_render(song):
     store = configure(song)
     render = song["folder"] / "render.mp4"
-    render.write_bytes(b"synthetic mp4 fixture")
-    runner = FakeRunner(ProcessResult(0, "Created synthetic render\n", ""))
+
+    def make(command):
+        render.write_bytes(b"synthetic mp4 fixture")
+        return ProcessResult(0, "Created synthetic render\n", "")
+
+    runner = FakeRunner(make)
     execute_tool("animator", song["job"], ToolOptions(run=True), runner=runner)
     data = store.load()
     assert data["outputs"]["render"] == str(render.resolve())

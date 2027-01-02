@@ -47,6 +47,10 @@ def _job_import(args: argparse.Namespace) -> dict:
     return JobStore(args.job).import_shotlist(args.shotlist)
 
 
+def _job_input(args: argparse.Namespace) -> dict:
+    return JobStore(args.job).set_input(args.key, args.path)
+
+
 def _job_face(args: argparse.Namespace) -> dict:
     return JobStore(args.job).set_face(args.shot, args.path, args.character)
 
@@ -202,6 +206,12 @@ def build_parser() -> argparse.ArgumentParser:
     imported.add_argument("--job", required=True)
     imported.add_argument("--shotlist", required=True)
     imported.set_defaults(handler=_job_import)
+
+    again = job_commands.add_parser("set-input", help="Name the lyrics or sound again after changing them on purpose; the timing needs a new review")
+    again.add_argument("--job", required=True)
+    again.add_argument("--key", choices=("audio", "vocal_stem", "lyrics"), required=True)
+    again.add_argument("--path", required=True)
+    again.set_defaults(handler=_job_input)
 
     face = job_commands.add_parser("set-face", help="Set an approved face reference on a lip-sync shot")
     face.add_argument("--job", required=True)

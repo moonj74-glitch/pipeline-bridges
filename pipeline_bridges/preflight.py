@@ -91,6 +91,19 @@ def _input_path(job: dict, key: str, *, folder: bool = False) -> Path:
     return approved_path(value, exists=True, folder=folder)
 
 
+def _check_input(job: dict, report: dict, key: str) -> None:
+    """The file is there, and it is still the one the job was made with."""
+    try:
+        path = _input_path(job, key)
+        pinned = job["inputs"][key].get("sha256")
+        if sha256(path) != pinned:
+            name = key.replace("_", " ").capitalize()
+            raise ValueError(f"{name} changed or has no job hash; if the file is right: job set-input --key {key}")
+        _check(report, f"input_{key}", True, {"required": True})
+    except (ValueError, OSError) as exc:
+        _check(report, f"input_{key}", False, {"required": True}, error=str(exc))
+
+
 def _output_raw(job: dict, key: str) -> str:
     value = job.get("outputs", {}).get(key)
     if isinstance(value, dict):
@@ -501,12 +514,7 @@ def _check_outputs(job: dict, report: dict, stage: str, *, timeline_output_mode:
         _output_path(job, "lipsync_dir", report, mode="new" if cutting else "existing", folder=True)
         _output_path(job, "lipsync_queue", report, mode="new" if cutting else "existing")
         _output_path(job, "lipsync_result", report, mode="new")
-        for key in ("audio", "vocal_stem"):
-            try:
-                _input_path(job, key)
-                _check(report, f"input_{key}", True, {"required": True})
-            except (ValueError, OSError) as exc:
-                _check(report, f"input_{key}", False, {"required": True}, error=str(exc))
+        _check_input(job, report, "vocal_stem")
     if stage == "animator":
         _output_path(job, "animation_timeline", report, mode="existing")
         _output_path(job, "animator_manifest", report, mode="existing")
@@ -529,17 +537,9 @@ def preflight_job(job: dict, stage: str = "spend", *, duration_probe=None, timel
         _check(report, "job_schema", True, {"manifest_type": job.get("manifest_type")})
     except ValueError as exc:
         _check(report, "job_schema", False, {"error": str(exc)}, error=str(exc))
-    try:
-        _input_path(job, "audio")
-        _check(report, "input_audio", True, {"required": True})
-    except (ValueError, OSError) as exc:
-        _check(report, "input_audio", False, {"required": True}, error=str(exc))
+    _check_input(job, report, "audio")
     if stage in ("shotlist", "spend"):
-        try:
-            _input_path(job, "lyrics")
-            _check(report, "input_lyrics", True, {"required": True})
-        except (ValueError, OSError) as exc:
-            _check(report, "input_lyrics", False, {"required": True}, error=str(exc))
+        _check_input(job, report, "lyrics")
     _check_lrc(job, report, stage, duration_probe)
     _check_shots(job, report, required=stage != "shotlist", stage=stage)
     if stage in ("lipsync", "lipsync-run"):

@@ -278,6 +278,17 @@ def _draft_estimate(job: dict, options: ToolOptions) -> float | None:
     return count * float(reserve)
 
 
+def _check_new_render(job: dict, manifest: Path) -> None:
+    """The cut that will be recorded is the one this manifest makes, and it is not there yet."""
+    render = Path(_output_path(job, "render", execution=True, new=True))
+    try:
+        target = json.loads(manifest.read_text(encoding="utf-8-sig")).get("output")
+    except (ValueError, AttributeError) as exc:
+        raise ValueError(f"The animator manifest cannot be read: {manifest}") from exc
+    if target and os.path.normcase(os.path.abspath(manifest.parent / str(target))) != os.path.normcase(str(render)):
+        raise ValueError(f"The animator manifest makes {target}, but the job expects {render}; set outputs.render to the same file")
+
+
 def build_command(tool: str, job: dict, options: ToolOptions, *, for_run: bool) -> Command:
     if tool not in TOOL_NAMES:
         raise ValueError(f"Unknown tool {tool!r}; choose from {', '.join(TOOL_NAMES)}")
@@ -345,6 +356,7 @@ def build_command(tool: str, job: dict, options: ToolOptions, *, for_run: bool) 
             python, "-m", "shotlist_maker", "make",
             _path(job, "inputs", "lyrics"),
             "--out", _output_path(job, "shotlist_dir", execution=for_run or options.preview, folder=True),
+            "--title", str(job["song_title"]),  # or it would be called after the lyrics file
             "--json",
         ]
         if job.get("inputs", {}).get("audio"):
@@ -372,7 +384,9 @@ def build_command(tool: str, job: dict, options: ToolOptions, *, for_run: bool) 
 
     if tool == "animator":
         argv = [_node(job), str(cwd / "animator.js"), _output_path(job, "animator_manifest", execution=for_run or options.preview, must_exist=True)]
-        if not for_run:
+        if for_run:
+            _check_new_render(job, Path(argv[2]))
+        else:
             argv.append("--dry-run")
         return Command(tool, record_name, argv, cwd, False, 0.0, "Source-verified local FFmpeg/exclusive publish; runtime not retested; API estimate $0", evidence)
 

@@ -83,7 +83,7 @@ TOOLS = [
              fields=[("sound", "The WAV file", "file", WAV), ("effect", "The effect", "choice", EFFECTS)],
              go=["{sound}", "{out}\\With {effect}.wav", "{effect}"], means=MEANS),
         dict(tool="local-studio", title="Title card", does="A four second silent title for a video, up to 28 letters.",
-             fields=[("words", "The words", "text", "")], go=["title", "{words}"], saves=str(suite.HOME / "Creative Tools" / "AAA Local Studio 02")),
+             fields=[("words", "The words", "text", "")], go=["title", "{words}"], names_folder=True, saves=str(suite.HOME / "Creative Tools" / "AAA Local Studio 02")),
         dict(tool="bridges", title="Look at a song's job file", does="Shows where one song stands in the video steps.",
              fields=[("job", "The job file", "file", "*.json")], go=["job", "show", "--job", "{job}"]),
         dict(tool="clip-catcher", title="Put new clips in their song folder", does="Copies clips from Downloads under the right names, using the clip lists. It never moves or replaces anything.",
@@ -154,6 +154,24 @@ def ending(code: int, words: str, stopped: bool) -> str:
     if code == 1 and "Traceback (most recent call last)" not in words:
         return "It has ended. Read what it says below: it found something, or it could not do it."
     return f"It did not work (code {code}). The reason is at the end of what it says below."
+
+
+def not_made(job: dict, out) -> str:
+    """The file a tool was told to make, when it is not there. Ending well is not the same as having made it."""
+    for part in job.get("go", []):
+        m = re.fullmatch(r"\{out\}\\([^\\]+\.\w+)", part) if isinstance(part, str) else None
+        if m and not (out and any(p.stat().st_size for p in Path(out).glob(re.sub(r"\{\w+\}", "*", m[1])))):
+            return re.sub(r"\{\w+\}", "…", m[1])
+    return ""
+
+
+def reply(words: str) -> dict:
+    """What a tool says about itself on its last line, when that is JSON."""
+    try:
+        last = json.loads(words.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {}
+    return last if isinstance(last, dict) else {}
 
 
 def missing(fields, values: dict) -> list:
@@ -376,16 +394,23 @@ class Window:
                 self.results["state"] = "disabled"
                 self.state["text"] = "Song Catcher exited without producing any files."
                 return
-        if "saves" in self.job:  # the studio names its own new folder on its last line
-            try:
-                self.out = Path(json.loads(self.text.get("1.0", "end").strip().splitlines()[-1])["folder"])
-            except (ValueError, IndexError, KeyError, TypeError):
-                pass
+        words = self.text.get("1.0", "end")
+        told = reply(words) if "saves" in self.job else {}
+        if isinstance(told.get("folder"), str):
+            self.out = Path(told["folder"])
+        elif self.job.get("names_folder"):  # the studio names its own new folder; without that there is nothing new to see
+            self.out = None
+        nothing = told.get("ok") is False or self.job.get("names_folder") and not self.out
+        if code == 0 and not self.stopped and nothing:
+            self.results["state"] = "disabled"
+            self.state["text"] = "It ended without making anything. Read what it says below."
+            return
         if "saves" in self.job and (code != 0 or self.stopped):
             self.results["state"] = "disabled"
         elif self.out and self.out.is_dir() and any(self.out.iterdir()):
             self.results["state"] = "normal"
-        self.state["text"] = ending(code, self.text.get("1.0", "end"), self.stopped)
+        lacking = not_made(self.job, self.out) if code == 0 and not self.stopped else ""
+        self.state["text"] = f"It ended, but “{lacking}” was not made. Read what it says below." if lacking else ending(code, words, self.stopped)
 
     def write(self, words, clear=False):
         self.text["state"] = "normal"

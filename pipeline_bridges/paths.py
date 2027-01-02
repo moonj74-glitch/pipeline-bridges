@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import stat
+import tempfile
 from pathlib import Path
 
 ROOT = Path(r"C:\Users\jason")
@@ -129,9 +130,18 @@ def path_entry(raw: str | os.PathLike[str], *, folder: bool = False) -> dict:
 
 
 def exclusive_write_text(raw: str | os.PathLike[str], content: str) -> Path:
+    """A new file that is there completely or not at all: written beside its place, then given its name."""
     path = approved_path(raw, exists=False)
-    with path.open("x", encoding="utf-8", newline="") as handle:
-        handle.write(content)
+    descriptor, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    unfinished = Path(name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.link(unfinished, path)  # never replaces a file that appeared meanwhile
+    finally:
+        unfinished.unlink(missing_ok=True)
     return path
 
 

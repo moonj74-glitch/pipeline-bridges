@@ -34,9 +34,11 @@ OUTPUT_KEYS = (
     "shotlist", "shotlist_dir", "lrc", "lrc_report", "stills_dir", "animation_timeline",
     "lipsync_dir", "lipsync_queue", "lipsync_result", "animator_manifest", "render", "qc_result",
 )
-PRESERVED_SHOT_FIELDS = (
-    "character", "face_reference", "mouth", "mouths_folder", "status",
-    "still_file", "clips", "lip_sync_route",
+SHOT_SETTINGS = ("character", "face_reference", "mouth", "mouths_folder", "lip_sync_route")  # what Jason set for a shot
+SHOT_RESULTS = ("status", "still_file", "clips")  # what was made for it
+SHOT_CONTENT = (
+    "kind", "framing", "description", "lyric_line", "image_prompt", "end_frame_prompt", "motion_prompt",
+    "start_seconds", "end_seconds",
 )
 _SECRET_KEYS = {
     "apikey", "authorization", "auth", "secret", "password", "token",
@@ -261,13 +263,26 @@ def _job_lock(path: Path, lock_suffix: str = ".lock"):
         os.close(descriptor)
 
 
-def merge_shotlist(data: dict, imported: dict) -> None:
-    """Merge normalized shots while preserving per-shot job metadata."""
+def merge_shotlist(data: dict, imported: dict) -> list[int]:
+    """Merge normalized shots while preserving per-shot job metadata. Returns the shots whose earlier results no longer count.
+
+    A number alone does not make it the same shot. Settings stay with the same kind of shot with the same words or
+    picture; what was made for a shot stays only while nothing about the shot has changed.
+    """
     old = {shot["shot"]: shot for shot in data.get("shots", [])}
     shots = copy.deepcopy(imported["shots"])
+    changed = []
     for shot in shots:
         previous = old.get(shot["shot"], {})
-        for key in PRESERVED_SHOT_FIELDS:
+        same = {key for key in SHOT_CONTENT if previous.get(key) == shot[key]}
+        keep = []
+        if "kind" in same and ("description" in same or "lyric_line" in same and shot["lyric_line"]):
+            keep += SHOT_SETTINGS
+        if len(same) == len(SHOT_CONTENT):
+            keep += SHOT_RESULTS
+        elif previous.get("still_file") or previous.get("clips") or previous.get("status", "planned") != "planned":
+            changed.append(shot["shot"])
+        for key in keep:
             if previous.get(key) not in (None, "", []):
                 shot[key] = copy.deepcopy(previous[key])
     data["shots"] = shots
@@ -280,6 +295,30 @@ def merge_shotlist(data: dict, imported: dict) -> None:
             "reviewed": False, "reviewed_by": None, "reviewed_at": None,
             "review_note": None, "reviewed_lrc_sha256": None,
         })
+    return changed
+
+
+def _check_same_song(data: dict, imported: dict) -> None:
+    """A list with another title is taken only when its words are this song's words."""
+    def plain(text: object) -> str:
+        return re.sub(r"[\W_]+", "", str(text).casefold()) or str(text)
+
+    title = imported.get("song_title")
+    if not title or plain(title) == plain(data["song_title"]):
+        return
+    sections = imported["data"]["sections"]
+    sung = " ".join([str(s.get("lyrics") or "") for s in sections] + [s["lyric_line"] for s in imported["shots"]])
+    sung = set(re.findall(r"[^\W_]+", sung.casefold()))
+    try:
+        raw = approved_path(data["inputs"]["lyrics"]["path"], exists=True).read_bytes()
+        ours = set(re.findall(r"[^\W_]+", raw.decode("utf-8-sig", errors="ignore").casefold()))
+    except (KeyError, TypeError, ValueError, OSError):
+        ours = set()
+    if not sung or len(sung & ours) < 0.6 * len(sung):
+        raise ValueError(
+            f"This shot list is for {title!r} and this job is for {data['song_title']!r}, and the words do not match. "
+            "Nothing was changed. Use the list of this song, or start a new job for the other one."
+        )
 
 
 class JobStore:
@@ -413,14 +452,30 @@ class JobStore:
 
     def import_shotlist(self, raw_path: str | os.PathLike[str]) -> dict:
         imported = read_shotlist(raw_path)
+        details = {"shotlist": imported["entry"]["path"], "shots": len(imported["shots"])}
 
         def mutate(data: dict) -> None:
-            merge_shotlist(data, imported)
+            _check_same_song(data, imported)
+            changed = merge_shotlist(data, imported)
+            if changed:
+                details["changed_shots_whose_earlier_results_no_longer_count"] = changed
 
-        return self.update(
-            "shotlist-maker", "import-shotlist", mutate,
-            details={"shotlist": imported["entry"]["path"], "shots": len(imported["shots"])},
-        )
+        return self.update("shotlist-maker", "import-shotlist", mutate, details=details)
+
+    def set_input(self, key: str, raw_path: str | os.PathLike[str]) -> dict:
+        """Name the song's lyrics or sound again, after they were changed on purpose. The timing needs a new review."""
+        if key not in ("audio", "vocal_stem", "lyrics"):
+            raise ValueError("Only audio, vocal_stem and lyrics can be set this way")
+        entry = path_entry(raw_path)
+
+        def mutate(data: dict) -> None:
+            data["inputs"][key] = entry
+            data["timing"].update({
+                "reviewed": False, "reviewed_by": None, "reviewed_at": None,
+                "review_note": None, "reviewed_lrc_sha256": None,
+            })
+
+        return self.update("job", "set-input", mutate, details={"key": key, "path": entry["path"]})
 
     def set_face(self, number: int, raw_path: str | os.PathLike[str], character: str | None = None) -> dict:
         path = approved_path(raw_path, exists=True)
@@ -552,7 +607,11 @@ def shot_mouths_folder(data: dict, shot: dict) -> str | None:
 
 def read_shotlist(raw_path: str | os.PathLike[str]) -> dict:
     path = approved_path(raw_path, exists=True)
+    before = sha256(path)
     payload = _read_json(path)
+    entry = path_entry(path)
+    if entry["sha256"] != before:
+        raise ValueError(f"The shot list changed while it was being read; try again: {path}")
     data = payload.get("shot_list", payload)
     if not isinstance(data, dict) or not isinstance(data.get("sections"), list):
         raise ValueError(f"Not a Shot List Maker JSON (no sections): {path}")
@@ -565,7 +624,9 @@ def read_shotlist(raw_path: str | os.PathLike[str]) -> dict:
                 raise ValueError(f"Invalid shot in {path}")
             try:
                 number = int(raw.get("shot"))
-            except (TypeError, ValueError) as exc:
+                if isinstance(raw["shot"], bool) or isinstance(raw["shot"], float) and number != raw["shot"]:
+                    raise ValueError("not a whole number")
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(f"Invalid shot number: {raw.get('shot')!r}") from exc
             start = parse_time(raw.get("start"))
             end = parse_time(raw.get("end"))
@@ -610,7 +671,7 @@ def read_shotlist(raw_path: str | os.PathLike[str]) -> dict:
         except ValueError:
             duration = None
     return {
-        "entry": path_entry(path), "shots": shots,
+        "entry": entry, "shots": shots,
         "song_title": str(title) if title else None, "duration_seconds": duration,
         "data": data, "payload": payload,
     }
