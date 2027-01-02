@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from . import VERSION, beat, words
 
@@ -28,6 +29,7 @@ PARTS = [("instrumental", r"instrumental|karaoke|no[ _-]*voca|without[ _-]*(the[
 SINGLE = ("vocals", "bass", "lead guitar")
 AND = re.compile(r"\s*(?:[&+,/]|(?<![a-z])(?:and|plus|with|n)(?![a-z]))\s*", re.I)
 OTHERS = re.compile(r"guitar|lead|rhythm|keys|keyboard|piano|organ|synth|strings|horn|brass|sax|flute|fiddle|violin|cello|banjo|mandolin|harmonica|ukulele|pad|bells", re.I)
+WHOLE = re.compile(r"master|mixdown|(full|whole|complete|final|stereo|original|main)[ _-]*(mix|song|track|version)|^\W*mix\W*$", re.I)
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -79,6 +81,12 @@ def part_of(name: str, title: str = "") -> str:
     return ""
 
 
+def is_whole(name: str, title: str) -> bool:
+    """The finished song lying among its stems, by its name: nothing but the title and a number, or "Full Mix"."""
+    rest = re.sub(rf"(?<![^\W_]){re.escape(title)}(?![^\W_])", " ", Path(name).stem, flags=re.I)
+    return not re.search(r"[^\W\d_]", rest) or bool(WHOLE.search(rest)) and not OTHERS.search(rest)
+
+
 def _one_part(said: str) -> str:
     return next((part for part, pattern in PARTS if re.search(pattern, said, re.I)), "")
 
@@ -87,6 +95,8 @@ def read_text(path: Path) -> list[str]:
     raw = path.read_bytes()
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return raw.decode("utf-16").splitlines()
+    if b"\0" in raw:
+        raise Problem(f"The letters in {path.name} cannot be read. Save it as UTF-8 and run this again.")
     try:
         return raw.decode("utf-8-sig").splitlines()
     except UnicodeDecodeError:
@@ -259,15 +269,17 @@ def build(a, making: Path) -> dict:
         made.append(f"Stems: {len(stems)}, exact copies")
     else:
         missing.append("STEMS. This program cannot split a song. Download them from the service that made the song, and run it again with --stems.")
-    def kind(s):
-        return part_of(s.name, a.title)
+    same = _hash(song)
+    kinds = {s: part_of(s.name, a.title) for s in stems}
+    kinds = {s: "whole song" if not k and (_hash(s) == same or is_whole(s.name, a.title)) else k for s, k in kinds.items()}
+    kind = kinds.get
     by_part = {kind(s): s for s in reversed(stems)}
     voice = by_part.get("vocals")
 
     work = making / "8 Heard by the computer"
     work.mkdir()
     # A loud voice is easily taken for a part of the chord. So the chords are heard in the band alone, when there is such a sound.
-    band = [s for s in stems if kind(s) not in ("instrumental", "vocals", "backing vocals", "drums", "several with voice")]
+    band = [s for s in stems if kind(s) not in ("instrumental", "vocals", "backing vocals", "drums", "several with voice", "whole song")]
     if not any(kind(s) not in ("bass", "drums and bass") for s in band):
         band = [by_part["instrumental"]] if "instrumental" in by_part else []
     size = len(beat.hear(song))
@@ -378,10 +390,11 @@ def build(a, making: Path) -> dict:
     if asks:
         midi = making / "5 MIDI and guitar tab"
         midi.mkdir()
-        shutil.copy2(work / ("Vocals" if voice else "Whole song") / "tab.txt", midi / f"{a.file_title} - Guitar tab of the melody.txt")
+        tab = (work / ("Vocals" if voice else "Whole song") / "tab.txt").read_text(encoding="utf-8")
+        (midi / f"{a.file_title} - Guitar tab of the melody.txt").write_text(f"{tab.rstrip()}\n\n{info['foot']}\n{info['notice']}\n", encoding="utf-8")
         drawn = engrave(catcher, asks)
         for (name, _), got in zip(names, drawn):
-            (midi / f"{a.file_title} - {name}.mid").write_bytes(base64.b64decode(got["midi"]))
+            (midi / f"{a.file_title} - {name}.mid").write_bytes(signed_midi(base64.b64decode(got["midi"]), f"{info['foot']}. {info['notice']}"))
         parts_heard = ", ".join(n.lower() for n, _ in names)
         made.append(f"MIDI, at the times of the recording: {parts_heard}; guitar tab of the melody (DRAFT)")
         check.append("Notes were heard by the computer. Listen and correct before anyone plays from them.")
@@ -392,7 +405,7 @@ def build(a, making: Path) -> dict:
                            + (by_ear(guess, a.beats, True) if guess else "Listen for the second where a bar begins and run it again with --bar-one."))
     else:
         missing.append("MIDI AND GUITAR TAB. There are no notes to make them from.")
-    skipped = [s.name for s in stems if kind(s) != "instrumental" and kind(s) not in SINGLE or s != by_part[kind(s)]]
+    skipped = [s.name for s in stems if kind(s) not in ("instrumental", "whole song") and kind(s) not in SINGLE or s != by_part[kind(s)]]
     skipped = [name for name in skipped if name not in both]
     if skipped:
         check.append("Not written down note for note, because a part with several notes at once cannot be heard reliably: " + ", ".join(skipped) + ".")
@@ -404,7 +417,8 @@ def build(a, making: Path) -> dict:
     page = [f"{a.title}", f"Written By {a.by}", "", "WHAT IS HERE", *(f"- {m}" for m in made), "",
             "MISSING" if missing else "NOTHING IS MISSING", *(f"- {m}" for m in missing), "",
             "CHECK BEFORE ANYONE USES IT", *(f"- {c}" for c in check), "",
-            f"Everything marked DRAFT was made by a computer. A person has to listen to it. Made by Song Package Maker {VERSION}.", ""]
+            f"Everything marked DRAFT was made by a computer. A person has to listen to it. Made by Song Package Maker {VERSION}.",
+            info["foot"], info["notice"], ""]
     (making / "READ ME FIRST.txt").write_text("\n".join(page), encoding="utf-8-sig")
     files = {p.relative_to(making).as_posix(): _hash(p) for p in sorted(making.rglob("*")) if p.is_file()}
     result = {"made_with": f"Song Package Maker {VERSION}", "title": a.title, "by": a.by, "year": a.year, "complete": done,
@@ -427,6 +441,19 @@ def by_ear(grid, count, unsure=False):
 EVEN = 120  # on the page every beat is equally long, whatever the band did; this is only the number used to count them
 
 
+def signed_midi(raw: bytes, text: str) -> bytes:
+    """The same MIDI file with the owner and the AI notice at the start of its first track, where programs show them."""
+    said = text.encode("utf-8")
+    size, count = b"", len(said)
+    while True:  # MIDI writes a length seven bits at a time
+        size, count = bytes([count & 127 | (128 if size else 0)]) + size, count >> 7
+        if not count:
+            break
+    event = b"\x00\xff\x02" + size + said
+    at = raw.index(b"MTrk")
+    return raw[:at + 4] + (int.from_bytes(raw[at + 4:at + 8], "big") + len(event)).to_bytes(4, "big") + event + raw[at + 8:]
+
+
 def on_beats(grid, notes, chords):
     """The notes and chords with their places counted in beats, for the page. Without a beat they stay as they are."""
     if not grid:
@@ -439,6 +466,9 @@ def on_beats(grid, notes, chords):
 def draw(a, making, info, names, drawn, rows, grid, label, made, check):
     """The pages with bar lines: sheet music for each part, and the lead chart."""
     from . import score
+    rights = "".join(f"<rights>{escape(x)}</rights>" for x in (info.get("foot"), info.get("notice")) if x)
+    def signed(xml):  # the owner and the AI notice go along when the file is opened in a notation program
+        return xml.replace("<identification>", "<identification>" + rights, 1)
     paper, chart = making / "6 Sheet music", making / "7 Lead chart"
     paper.mkdir()
     said = [(float(beat.place(grid, t)) * 60 / EVEN, w) for r in rows if r.get("start") is not None and r.get("word_starts")
@@ -450,12 +480,12 @@ def draw(a, making, info, names, drawn, rows, grid, label, made, check):
             got = {**got, "xml": got["xml"].replace("<part-name>Melody</part-name>", f"<part-name>{name}</part-name>")}
         plain_page = score.add_beams(got["xml"].replace(f"at {EVEN} BPM", f"at about {round(grid['tempo'])} BPM"))
         xml = plain_page if name != "Bass" else score.bass_clef(plain_page, name)
-        (paper / f"{a.file_title} - {name}.musicxml").write_text(score.tempo_mark(xml, grid["tempo"]), encoding="utf-8")
+        (paper / f"{a.file_title} - {name}.musicxml").write_text(signed(score.tempo_mark(xml, grid["tempo"])), encoding="utf-8")
         score.write_pdf(paper / f"{a.file_title} - {name}.pdf", xml, info, name, label)
         if main:
             chart.mkdir()
             xml, under = score.add_words(plain_page, got["origin"], EVEN, said)
-            (chart / f"{a.file_title} - Lead chart.musicxml").write_text(score.tempo_mark(xml, grid["tempo"]), encoding="utf-8")
+            (chart / f"{a.file_title} - Lead chart.musicxml").write_text(signed(score.tempo_mark(xml, grid["tempo"])), encoding="utf-8")
             score.write_pdf(chart / f"{a.file_title} - Lead chart.pdf", xml, info, "Lead chart", label)
             there = ["melody", *(["chords"] if "<harmony" in xml else []), *(["words"] if under else [])]
             made.append(f"Lead chart with {' and '.join([', '.join(there[:-1]), there[-1]] if there[1:] else there)}, PDF and MusicXML (DRAFT)")
@@ -507,6 +537,13 @@ def main(argv=None) -> int:
     try:
         if a.tempo is not None and not 30 <= a.tempo <= 260:
             raise Problem("--tempo is a number from 30 to 260.")
+        for name, said in (("--title", a.title), ("--by", a.by), ("--owner", a.owner), ("--ai-notice", a.ai_notice)):
+            if not said.strip():
+                raise Problem(f"{name} is empty. It is printed on every page.")
+        if not 1900 <= a.year <= 2100:
+            raise Problem("--year is a year in four figures, like 2026.")
+        if not all(0 <= t < 86400 for t in a.bar_one or []):
+            raise Problem("--bar-one is a number of seconds in the song, from 0.")
         r = make(a)
     except (Problem, OSError, ValueError, ImportError) as why:
         print(json.dumps({"error": str(why)}) if a.json else f"STOPPED: {why}", file=sys.stdout if a.json else sys.stderr)

@@ -33,7 +33,7 @@ It ends with 0 when nothing is missing, 1 when something is, 2 when it could not
 
 The songbook layout: title, "Chords" on the chord sheet, the date, "Written By", verses with an empty line between them, a
 chorus printed once and after that only "(Chorus)" or "(Chorus) x2", "(c) Full Moon Music" and the year at the foot. One
-addition: the AI notice under it.
+addition: the AI notice under it. The same two lines are in the MIDI files, the MusicXML files, the tab and READ ME FIRST.
 
 ## What it does not do
 
@@ -41,7 +41,7 @@ addition: the AI notice under it.
 - It never guesses who wrote a song, or the year. They are typed in, from the Credits Ledger.
 - A line that Lyric Timer is not sure about gets no chords, and the page says how many lines that is.
 - With stems the chords are heard in the band alone (all stems but the voices and the drums), or else in a file that is
-  called Instrumental. Without them a loud voice can put notes of the tune into the chords. In a real song with a known
+  called Instrumental. The finished song lying among its stems is not counted as a stem. Without them a loud voice can put notes of the tune into the chords. In a real song with a known
   chart 138 of 192 half bars were right from the stems, and 122 from the whole song.
 - Chords read as plain major and minor. A part that plays several notes at once (keys, strummed guitar) is not written down
   note for note. The rhythm is rounded to sixteenth notes. Bars have four beats unless `--beats 3` (a waltz) says otherwise.
