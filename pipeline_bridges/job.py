@@ -12,14 +12,13 @@ import math
 import os
 import re
 import stat
-import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
 from . import MANIFEST_TYPE, SCHEMA_VERSION, SIGNED_BY
-from .paths import IMAGE_EXTS, approved_path, path_entry, sha256
+from .paths import IMAGE_EXTS, approved_path, path_entry, publish_bytes, sha256
 from .timeutils import parse_time
 
 DEFAULT_TOOL_PATHS = {
@@ -175,38 +174,20 @@ def _read_json(path: Path) -> dict:
     return value
 
 
+def _json_bytes(data: dict) -> bytes:
+    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
 def _atomic_write(path: Path, data: dict) -> None:
-    descriptor, temp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
-    temp = Path(temp_name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(data, handle, indent=2, ensure_ascii=False)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temp, path)
-    finally:
-        if temp.exists():
-            temp.unlink()
+    publish_bytes(path, _json_bytes(data), replace=True)
 
 
 def _exclusive_atomic_write(path: Path, data: dict) -> None:
-    """Publish a complete new file with an atomic hard link; never replace."""
-    descriptor, temp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
-    temp = Path(temp_name)
+    """Publish a complete new file in one step; never replace."""
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(data, handle, indent=2, ensure_ascii=False)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        try:
-            os.link(temp, path)
-        except FileExistsError as exc:
-            raise ValueError(f"Output already exists; refusing to overwrite: {path}") from exc
-    finally:
-        if temp.exists():
-            temp.unlink()
+        publish_bytes(path, _json_bytes(data))
+    except FileExistsError as exc:
+        raise ValueError(f"Output already exists; refusing to overwrite: {path}") from exc
 
 
 @contextmanager

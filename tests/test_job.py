@@ -161,10 +161,10 @@ def test_interrupted_create_leaves_no_partial_final_file(song, tmp_path, monkeyp
     target = tmp_path / "interrupted-job.json"
     data = JobStore(song["job"]).load()
 
-    def fail_dump(*args, **kwargs):
+    def fail_sync(*args, **kwargs):
         raise RuntimeError("synthetic interruption")
 
-    monkeypatch.setattr(json, "dump", fail_dump)
+    monkeypatch.setattr(os, "fsync", fail_sync)
     with pytest.raises(RuntimeError, match="synthetic interruption"):
         JobStore(target).create(data)
     assert not target.exists()

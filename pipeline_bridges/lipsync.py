@@ -10,13 +10,13 @@ import math
 import os
 import shutil
 import subprocess
-import tempfile
 import uuid
 from pathlib import Path
 
 from . import SIGNED_BY
 from .job import JobStore, read_shotlist, shot_face_reference, shot_mouth, shot_mouths_folder, utc_now
-from .paths import approved_path, exclusive_mkdir, exclusive_write_text, sha256
+from .own_file import OwnFile
+from .paths import approved_path, exclusive_mkdir, exclusive_write_text, publish_bytes, sha256
 from .preflight import preflight_job, probe_duration
 from .timeutils import parse_lrc, parse_time
 
@@ -166,17 +166,7 @@ def _ffmpeg(job: dict) -> str:
 
 
 def _exclusive_bytes(path: Path, data: bytes) -> None:
-    path = approved_path(path, exists=False)
-    descriptor, temp_name = tempfile.mkstemp(prefix=".copy-", suffix=".tmp", dir=path.parent)
-    temp = Path(temp_name)
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.link(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
+    publish_bytes(approved_path(path, exists=False), data)
 
 
 def _run_ffmpeg(job: dict, destination: Path, arguments: list[str], suffix: str, validate=None) -> None:
@@ -189,14 +179,12 @@ def _run_ffmpeg(job: dict, destination: Path, arguments: list[str], suffix: str,
         raise RuntimeError(f"FFmpeg did not complete; partial temp preserved at {temp}: {exc}") from exc
     if result.returncode != 0:
         raise RuntimeError(f"FFmpeg failed; partial temp preserved at {temp}: {result.stderr[-500:]}")
+    made = os.stat(temp)
     if validate is not None:
         validate(temp)  # invalid output remains a preserved temp, never a published destination
-    try:
-        os.link(temp, destination)
-    except Exception:
-        # Preserve the completed temp for manual recovery; never replace a destination.
-        raise
-    temp.unlink(missing_ok=True)
+    with OwnFile.adopt(temp, made) as own:  # only the file that was checked, unchanged since
+        own.named = True  # when it can't be published it stays, for recovery by hand
+        own.give(destination)  # never replaces
 
 
 def _cut_wav(job: dict, source: Path, destination: Path, start: float, duration: float) -> None:

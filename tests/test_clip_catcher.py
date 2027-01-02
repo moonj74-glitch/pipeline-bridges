@@ -104,7 +104,7 @@ def test_a_taken_name_is_never_overwritten(pc, older):
 def test_a_copy_that_does_not_match_is_thrown_away(pc, monkeypatch):
     pc.clip("a.mp4", b"x" * 500)
     pc.order("500 | S1.mp4")
-    monkeypatch.setattr(paths, "sha256", lambda p: "other")
+    monkeypatch.setattr(clip_catcher.OwnFile, "read_back", lambda self: [b"other"])
     assert pc.go("--run") == 1 and not list(pc.cut.iterdir()) and "did not match" in pc.record()
 
 

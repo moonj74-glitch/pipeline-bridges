@@ -27,6 +27,7 @@ import uuid
 from pathlib import Path
 
 from . import paths
+from .own_file import OwnFile
 
 CLIPS = {".mp4", ".mov"}
 RECORD = "CLIP CATCHER - Record.txt"
@@ -122,24 +123,21 @@ def copy(source: Path, target: Path, listed: tuple | None = None) -> str:
         raise OSError("the download is still changing")
     part = target.with_name(f"~clip {uuid.uuid4().hex}.tmp")  # short, and Dropbox leaves ~*.tmp alone
     digest = hashlib.sha256()
-    with part.open("xb") as out:
-        try:
-            with source.open("rb") as f:
-                for block in iter(lambda: f.read(4 * 1024 * 1024), b""):
-                    digest.update(block)
-                    out.write(block)
-            out.flush()
-            os.fsync(out.fileno())
-            out.close()
-            after = source.stat()
-            if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
-                raise OSError("the download changed while it was copied")
-            if paths.sha256(part) != digest.hexdigest():
-                raise OSError("the copy did not match the original")
-            os.link(part, target)  # unlike a rename, this fails on every system when the name is taken
-        finally:
-            out.close()
-            part.unlink()  # only ever the file made four lines up
+    with OwnFile(part) as out:  # without a name at the end, it is removed: only ever this file
+        with source.open("rb") as f:
+            for block in iter(lambda: f.read(4 * 1024 * 1024), b""):
+                digest.update(block)
+                out.write_part(block)
+        out.sync()
+        after = source.stat()
+        if (after.st_size, after.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
+            raise OSError("the download changed while it was copied")
+        again = hashlib.sha256()
+        for block in out.read_back():
+            again.update(block)
+        if again.digest() != digest.digest():
+            raise OSError("the copy did not match the original")
+        out.give(target)  # never replaces a file that is there
     return digest.hexdigest()
 
 

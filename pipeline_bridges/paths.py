@@ -9,6 +9,8 @@ import secrets
 import stat
 from pathlib import Path
 
+from .own_file import OwnFile
+
 ROOT = Path(r"C:\Users\jason")
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 AUDIO_EXTS = {".wav", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".aiff", ".aif"}
@@ -135,108 +137,15 @@ def exclusive_write_text(raw: str | os.PathLike[str], content: str) -> Path:
     Only the file made here gets the name or is removed, never another one that took its place meanwhile.
     """
     path = approved_path(raw, exists=False)
-    unfinished = path.with_name(f"{path.name}.{secrets.token_hex(8)}.tmp")
-    with (_HeldFile if os.name == "nt" else _WatchedFile)(unfinished) as stage:
-        left = memoryview(content.encode("utf-8"))
-        while left:
-            left = left[os.write(stage.fd, left):]
-        os.fsync(stage.fd)
-        stage.publish(path)
+    publish_bytes(path, content.encode("utf-8"))
     return path
 
 
-class _HeldFile:
-    """Windows: one new file, written, named and if need be removed through the same open handle. Nobody else can rename,
-    delete or replace it meanwhile. The same way as in Pick Board."""
-
-    def __init__(self, place: Path):
-        import ctypes
-        import msvcrt
-        from ctypes import wintypes
-        self._ctypes, self._types, self._published = ctypes, wintypes, False
-        k32 = self._k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
-                                    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-        k32.CreateFileW.restype = wintypes.HANDLE
-        k32.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-        k32.SetFileInformationByHandle.restype = wintypes.BOOL
-        write, delete, read_attributes, share_read, create_new, normal = 0x40000000, 0x00010000, 0x80, 0x1, 1, 0x80
-        handle = k32.CreateFileW(str(place), write | delete | read_attributes, share_read, None, create_new, normal, None)
-        if handle is None or handle == wintypes.HANDLE(-1).value:
-            raise ctypes.WinError(ctypes.get_last_error())
-        self._handle = handle
-        self.fd = msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)  # closing fd closes the handle
-
-    def _tell(self, kind: int, info) -> None:
-        if not self._k32.SetFileInformationByHandle(self._handle, kind, self._ctypes.byref(info), self._ctypes.sizeof(info)):
-            raise self._ctypes.WinError(self._ctypes.get_last_error())
-
-    def publish(self, path: Path) -> None:
-        ctypes, types = self._ctypes, self._types
-        words = str(path).encode("utf-16-le")
-        room = ctypes.c_ubyte * (len(words) + 2)  # not c_char: that would stop at the first zero byte
-
-        class Rename(ctypes.Structure):  # FILE_RENAME_INFO; replace = 0: refused when the name is taken
-            _fields_ = [("replace", types.DWORD), ("root", types.HANDLE), ("length", types.DWORD), ("name", room)]
-
-        self._tell(3, Rename(0, None, len(words), room.from_buffer_copy(words + b"\0\0")))
-        self._published = True
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_exc):
-        try:
-            if not self._published:
-                self._tell(4, self._types.BOOLEAN(1))  # FILE_DISPOSITION_INFO: gone when it is closed
-        finally:
-            os.close(self.fd)
-
-
-class _WatchedFile:
-    """Elsewhere a file can't be held, so it is known by its number and looked at before and after every step."""
-
-    def __init__(self, place: Path):
-        self.place = place
-        self.fd = os.open(place, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        self._me = os.fstat(self.fd)
-
-    @staticmethod
-    def _look(path: Path):
-        try:
-            return os.lstat(path)
-        except OSError:
-            return None
-
-    def _mine(self, path: Path) -> bool:
-        there = self._look(path)
-        return there is not None and os.path.samestat(there, self._me)
-
-    def publish(self, path: Path) -> None:
-        if not self._mine(self.place):
-            raise ValueError("The unfinished file was replaced by another one; nothing was saved.")
-        os.link(self.place, path)  # never replaces a file that appeared meanwhile
-        if self._mine(path):
-            return
-        got, kept = self._look(path), self._look(self.place)
-        if got and kept and got.st_nlink > 1 and os.path.samestat(got, kept):
-            os.unlink(path)  # the strange file loses the name it got here, and keeps its own
-        raise ValueError(f"Another file took the place of the finished one; nothing was saved: {path}")
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_exc):
-        try:
-            if self._mine(self.place):  # moved out of everyone's way first, and looked at there
-                away = self.place.with_name(self.place.name + ".away")
-                os.rename(self.place, away)
-                if self._mine(away):
-                    os.unlink(away)
-                elif self._look(self.place) is None:
-                    os.rename(away, self.place)
-        finally:
-            os.close(self.fd)  # open until here, so the file's number cannot have gone to another file
+def publish_bytes(path: Path, data: bytes, replace: bool = False) -> None:
+    """A new file, or with replace a newer one, whole or not at all. The path has been approved by the caller."""
+    with OwnFile(path.with_name(f"{path.name}.{secrets.token_hex(8)}.tmp")) as own:
+        own.write(data)
+        own.give(path, replace)
 
 
 def exclusive_mkdir(raw: str | os.PathLike[str]) -> Path:
