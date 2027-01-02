@@ -62,7 +62,7 @@ def settled(path: Path) -> bool:
 
 
 def extra_block(path: Path) -> tuple[int, bool]:
-    """(bytes of origin information, cut short). Kling's download adds "uuid" blocks, which the size on its own page leaves out."""
+    """(bytes of origin information, not a whole video). Kling's download adds "uuid" blocks, which the size on its own page leaves out."""
     total, at, size, first, film = 0, 0, path.stat().st_size, None, False
     with path.open("rb") as f:
         while at + 8 <= size:
@@ -79,7 +79,7 @@ def extra_block(path: Path) -> tuple[int, bool]:
             total += length if kind == b"uuid" else 0
             film = film or kind == b"mdat"
             at += length
-    return total if at == size else 0, first in BOXES and (at != size or not film)
+    return total if at == size else 0, first not in BOXES or at != size or not film
 
 
 def read_list(path: Path) -> tuple[list, list]:

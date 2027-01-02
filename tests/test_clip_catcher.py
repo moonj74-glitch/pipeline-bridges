@@ -12,6 +12,10 @@ def box(kind, body):
     return struct.pack(">I4s", len(body) + 8, kind) + body
 
 
+def film_of(body):
+    return box(b"ftyp", b"1" * 8) + box(b"mdat", body[24:])
+
+
 @pytest.fixture
 def pc(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "ROOT", tmp_path)
@@ -20,8 +24,10 @@ def pc(tmp_path, monkeypatch):
         cut = tmp_path / "Dropbox" / "AAA - Music Videos" / "A Song" / "03 Cut"
         lists, downloads = tmp_path / "lists", tmp_path / "Downloads"
 
-        def clip(self, name, body, age=60):
+        def clip(self, name, body, age=60, film=True):
             p = self.downloads / name
+            if film and body[4:8] not in clip_catcher.BOXES:  # the same size, dressed as a video
+                body = film_of(body)
             p.write_bytes(body)
             os.utime(p, (time.time() - age,) * 2)
             return p
@@ -47,6 +53,15 @@ def test_a_listed_clip_is_copied_once_and_written_down(pc):
     assert (pc.cut / "S1 - A - Try 1.mp4").read_bytes() == original.read_bytes()
     assert pc.record().count("COPIED") == 1 and "from kling_1.mp4" in pc.record()
     assert [p.name for p in pc.cut.iterdir()] == ["S1 - A - Try 1.mp4"]
+
+
+def test_a_file_that_is_no_video_is_not_copied_however_well_its_size_fits(pc):
+    """Found by Vibe, 2027-01-01: a page of text, saved as .mp4."""
+    pc.clip("junk.mp4", b"This is only text. " * 20, film=False)
+    pc.clip("empty-head.mp4", bytes(300), film=False)
+    pc.order("380 | S1.mp4", "300 | S2.mp4")
+    assert pc.go("--run") == 1 and not list(pc.cut.iterdir())
+    assert pc.record().count("the download is not a whole video; get it again") == 2
 
 
 def test_without_run_nothing_changes(pc, capsys):
@@ -153,37 +168,37 @@ def test_links_to_somewhere_else_are_not_followed(pc, monkeypatch):
 
 def test_the_record_tells_two_songs_with_the_same_clip_name_apart(pc):
     """Found by GPT: a copy for one song hid a missing entry for another."""
-    body = pc.clip("one.mp4", b"abc").read_bytes()
-    pc.order("3 | shot.mp4")
+    body = pc.clip("one.mp4", b"abc" * 20).read_bytes()
+    pc.order("60 | shot.mp4")
     assert pc.go("--run") == 0
     other = pc.cut.parents[1] / "B Song" / "03 Cut"
     other.mkdir(parents=True)
     (other / "shot.mp4").write_bytes(body)  # copied, but stopped before it was written down
-    pc.order("3 | shot.mp4", to=other)
+    pc.order("60 | shot.mp4", to=other)
     assert pc.go("--run") == 1 and clip_catcher.MISSED in pc.record() and "B Song" in pc.record().splitlines()[-1]
     assert pc.go("--run") == 0 and pc.record().count(clip_catcher.MISSED) == 1  # said once
-    pc.order("3 | shot.mp4")
+    pc.order("60 | shot.mp4")
     assert pc.go("--run") == 0  # the first song was written down
 
 
 def test_an_older_question_about_a_clip_is_not_taken_for_its_copy(pc):
-    pc.clip("one.mp4", b"abc")
-    pc.clip("two.mp4", b"xyz")
-    pc.order("3 | shot.mp4")
+    pc.clip("one.mp4", b"abc" * 20)
+    pc.clip("two.mp4", b"xyz" * 20)
+    pc.order("60 | shot.mp4")
     assert pc.go("--run") == 1 and "a person must choose" in pc.record()
-    (pc.cut / "shot.mp4").write_bytes(b"abc")
+    (pc.cut / "shot.mp4").write_bytes(film_of(b"abc" * 20))
     assert pc.go("--run") == 1 and clip_catcher.MISSED in pc.record()
 
 
 def test_a_line_with_a_fault_keeps_its_clip_from_another_song(pc):
-    pc.clip("one.mp4", b"abc")
-    pc.order("3 | shot.mp4", "3 | wrong/name.mp4")
+    pc.clip("one.mp4", b"abc" * 20)
+    pc.order("60 | shot.mp4", "60 | wrong/name.mp4")
     assert pc.go("--run") == 1 and not list(pc.cut.iterdir()) and "a fault in it" in pc.record()
 
 
 def test_a_copied_clip_stays_quiet_when_its_download_is_cleared_away(pc):
-    download = pc.clip("one.mp4", b"abc")
-    pc.order("3 | shot.mp4")
+    download = pc.clip("one.mp4", b"abc" * 20)
+    pc.order("60 | shot.mp4")
     assert pc.go("--run") == 0
     download.unlink()
     assert pc.go("--run") == 0 and pc.go() == 0
@@ -191,9 +206,9 @@ def test_a_copied_clip_stays_quiet_when_its_download_is_cleared_away(pc):
 
 def test_it_waits_for_a_second_clip_that_is_still_arriving(pc):
     """Found by GPT."""
-    pc.clip("older.mp4", b"abc")
-    newer = pc.clip("newer.mp4", b"xyz", age=0)
-    pc.order("3 | shot.mp4")
+    pc.clip("older.mp4", b"abc" * 20)
+    newer = pc.clip("newer.mp4", b"xyz" * 20, age=0)
+    pc.order("60 | shot.mp4")
     assert pc.go("--run") == 0 and not list(pc.cut.iterdir())
     os.utime(newer, (time.time() - 60,) * 2)
     assert pc.go("--run") == 1 and not list(pc.cut.iterdir()) and "a person must choose" in pc.record()
