@@ -8,7 +8,7 @@ Whoever orders clips puts a text file named "CLIP LIST - <anything>.txt" in that
     TO: C:\\Users\\jason\\Dropbox\\AAA - Music Videos\\Where I Want to Be\\03 Cut
     26445501 | WIWTB 18 - A1 S02 Clay Rising On The Wheel - Try 1.mp4
 
-The number is the clip's exact size in bytes. A clip is copied only when its size fits one line and no other.
+A line that begins with # is a note. The number is the clip's exact size in bytes. A clip is copied only when its size fits one line and no other.
 The size is all it knows: another clip of exactly that size would pass, so look at a clip before it is used.
 It never moves, deletes or overwrites, and clips only go into a project that has a "03 Cut" folder. What was copied, and what needs a look, goes into
 "CLIP CATCHER - Record.txt" beside the lists. Claude Code PC seat (claude-opus-5-6), idea by Claude Duet.
@@ -89,6 +89,8 @@ def read_list(path: Path) -> tuple[list, list]:
         text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
         raise ValueError("a letter in it cannot be read; save the list as UTF-8") from None
+    if "\0" in text:  # two bytes a letter: every line would be passed over without a word
+        raise ValueError("its letters cannot be read; save the list as UTF-8")
     for number, line in enumerate(text.splitlines(), 1):
         to, row = re.match(r"\s*TO\s*:\s*(.*?)\s*$", line, re.I), re.match(r"\s*([\d,]+)\s*\|\s*(.+?)\s*$", line)
         try:
@@ -109,6 +111,14 @@ def read_list(path: Path) -> tuple[list, list]:
                 if re.search(r"[\\/]", name) or Path(name).suffix.lower() not in CLIPS:
                     raise ValueError("the name must be one file name ending in .mp4 or .mov")
                 rows.append((int(row[1].replace(",", "")), paths.approved_path(folder / name, exists=None)))
+            elif line.lstrip().startswith("#"):
+                continue
+            elif re.search(r"[A-Za-z]:[\\/]|[\\/].*[\\/]", line):  # or its clips would go to the song above
+                folder = None
+                raise ValueError("this looks like a folder, but the line does not begin with TO:")
+            elif re.search(r"\.(mp4|mov)\b", line, re.I):
+                rows += [(int(n), None) for n in re.findall(r"\d{3,}", re.sub(r"(?<=\d)[.,](?=\d)", "", line))]
+                raise ValueError("this looks like a clip; write it as: size in bytes | name.mp4")
         except (ValueError, OSError) as exc:
             problems.append(f"{path.name}, line {number}: {exc}")
             if row and not to:
@@ -144,7 +154,10 @@ def copy(source: Path, target: Path, listed: tuple | None = None) -> str:
 def one_pass(lists: Path, downloads: Path, run: bool, record: str | None = None) -> tuple[list, list, list]:
     """Returns (copied or would copy, needs a look, clips on no list). record: what the record says so far."""
     rows, problems, unread = {}, [], False
-    for path in sorted(lists.glob("CLIP LIST - *.txt")):
+    named = set(lists.glob("CLIP LIST - *.txt"))
+    problems += [f"{path.name}: this list is not read, because its name is not CLIP LIST - something.txt"
+                 for path in sorted(lists.iterdir()) if path.name.upper().startswith("CLIP LIST") and path not in named]
+    for path in sorted(named):
         try:
             found, wrong = read_list(paths.approved_path(path, exists=True))
         except (ValueError, OSError) as exc:
@@ -156,19 +169,30 @@ def one_pass(lists: Path, downloads: Path, run: bool, record: str | None = None)
     for p in sorted(downloads.iterdir()):
         if p.suffix.lower() not in CLIPS or not p.is_file():
             continue
+        try:
+            size = p.stat().st_size
+        except OSError:
+            continue  # gone since the folder was read
         if not plain(p):  # it may not be opened, but it can still be the clip that was meant
             barred.add(p)
-            clips.append((p, {p.stat().st_size}))
-        elif settled(p):
-            now = p.stat()
-            extra, cut = extra_block(p)
-            clips.append((p, {now.st_size, now.st_size - extra}))
-            seen[p] = (now.st_size, now.st_mtime_ns)
-            if cut:
-                broken.add(p)
-        else:  # not opened while something still writes it
-            arriving.add(p)
-            clips.append((p, {p.stat().st_size}))
+            clips.append((p, {size}))
+            continue
+        try:
+            if settled(p):
+                now = p.stat()
+                extra, cut = extra_block(p)
+                clips.append((p, {now.st_size, now.st_size - extra}))
+                seen[p] = (now.st_size, now.st_mtime_ns)
+                if cut:
+                    broken.add(p)
+            else:  # not opened while something still writes it
+                arriving.add(p)
+                clips.append((p, {size}))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            barred.add(p)
+            clips.append((p, {size}))
     fitting = {target: [p for p, sizes in clips if sizes & wanted and (target is None or p.suffix.lower() == target.suffix.lower())]
                for target, wanted in rows.items()}
     doubtful = set(fitting.pop(None, []))
@@ -185,35 +209,39 @@ def one_pass(lists: Path, downloads: Path, run: bool, record: str | None = None)
             if target.exists() and record is not None and not told:
                 problems.append(f"{place}: {MISSED}; its download is gone, so it was not compared")
             continue
-        if target.exists():
-            there = paths.sha256(target)
-            same = {p for p in fits if p not in barred and target.stat().st_size == p.stat().st_size and paths.sha256(p) == there}
-            left -= same
-            if not same:
-                problems.append(f"{place}: this name is already used by another file; nothing was copied")
-            elif record is not None and not any(there in x for x in told):
-                problems.append(f"{place}: {MISSED} | SHA-256 {there}")
-            continue
-        left -= set(fits)
-        if unread:
-            continue
-        if doubtful & set(fits):
-            problems.append(f"{place}: a download fits this line and one with a fault in it, so a person must choose")
-        elif any(set(fits) & set(other) for name, other in fitting.items() if name != target):
-            problems.append(f"{place}: a download fits this line and another one, so a person must choose")
-        elif barred & set(fits):
-            problems.append(f"{place}: a download of this size may not be opened here, so a person must choose")
-        elif len(fits) > 1 and len({paths.sha256(p) for p in fits}) > 1:
-            problems.append(f"{place}: {len(fits)} different downloads have this size, so a person must choose")
-        elif broken & set(fits):
-            problems.append(f"{place}: the download is not a whole video; get it again")
-        else:
-            try:
-                check = copy(fits[0], target, seen[fits[0]]) if run else ""
-                done.append(f"{place} | from {fits[0].name}"
-                            + (f" | SHA-256 {check}" if run else ""))
-            except OSError as exc:
-                problems.append(f"{place}: not copied: {exc}")
+        try:
+            if target.exists():
+                there = paths.sha256(target)
+                same = {p for p in fits if p not in barred and target.stat().st_size == p.stat().st_size and paths.sha256(p) == there}
+                left -= same
+                if not same:
+                    problems.append(f"{place}: this name is already used by another file; nothing was copied")
+                elif record is not None and not any(there in x for x in told):
+                    problems.append(f"{place}: {MISSED} | SHA-256 {there}")
+                continue
+            left -= set(fits)
+            if unread:
+                continue
+            if doubtful & set(fits):
+                problems.append(f"{place}: a download fits this line and one with a fault in it, so a person must choose")
+            elif any(set(fits) & set(other) for name, other in fitting.items() if name != target):
+                problems.append(f"{place}: a download fits this line and another one, so a person must choose")
+            elif barred & set(fits):
+                problems.append(f"{place}: a download of this size may not be opened here, so a person must choose")
+            elif len(fits) > 1 and len({paths.sha256(p) for p in fits}) > 1:
+                problems.append(f"{place}: {len(fits)} different downloads have this size, so a person must choose")
+            elif broken & set(fits):
+                problems.append(f"{place}: the download is not a whole video; get it again")
+            else:
+                try:
+                    check = copy(fits[0], target, seen[fits[0]]) if run else ""
+                    done.append(f"{place} | from {fits[0].name}"
+                                + (f" | SHA-256 {check}" if run else ""))
+                except OSError as exc:
+                    problems.append(f"{place}: not copied: {exc}")
+        except OSError as exc:  # one file that is held, or gone, does not stop the others
+            left -= set(fits)
+            problems.append(f"{place}: could not be looked at now: {exc.strerror or 'a file is not readable'}")
     return done, problems, sorted(left)
 
 
@@ -240,9 +268,13 @@ def main(argv=None) -> int:
         lists = paths.approved_path(a.lists, exists=True, folder=True)
         downloads = paths.approved_path(a.downloads, exists=True, folder=True)
         record = paths.approved_path(lists / RECORD, exists=None)  # before anything is copied
+        try:
+            said = record.read_text(encoding="utf-8") if record.exists() else ""
+        except UnicodeDecodeError:
+            raise ValueError(f"A letter in {RECORD} cannot be read; save it as UTF-8. Nothing was copied.") from None
     except (ValueError, OSError) as exc:
         p.error(str(exc))
-    done, problems, strangers = one_pass(lists, downloads, a.run, record.read_text(encoding="utf-8") if record.exists() else "")
+    done, problems, strangers = one_pass(lists, downloads, a.run, said)
     if a.run:
         note(record, done, problems)
     for title, lines in (("COPIED" if a.run else "WOULD COPY", done), ("NEEDS A LOOK", problems),
